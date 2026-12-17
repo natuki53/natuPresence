@@ -1,0 +1,35 @@
+{
+    "name": "natuPresence.Editor.VRChat.Tests",
+    "rootNamespace": "Natu.Presence.Tests",
+    "references": [
+        "natuPresence.Editor",
+        "natuPresence.Editor.VRChat",
+        "VRC.SDKBase",
+        "VRC.SDKBase.Editor",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "NATUPRESENCE_SDK_TESTS",
+        "NATUPRESENCE_VRC_BASE_API"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.vrchat.base",
+            "expression": "3.7.6",
+            "define": "NATUPRESENCE_VRC_BASE_API"
+        }
+    ],
+    "noEngineReferences": false
+}

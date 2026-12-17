@@ -1,0 +1,28 @@
+{
+    "name": "natuPresence.Editor.VRChat",
+    "rootNamespace": "Natu.Presence.Integrations.VRChat",
+    "references": [
+        "natuPresence.Editor",
+        "VRC.SDKBase",
+        "VRC.SDKBase.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "NATUPRESENCE_VRC_BASE_API"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.vrchat.base",
+            "expression": "3.7.6",
+            "define": "NATUPRESENCE_VRC_BASE_API"
+        }
+    ],
+    "noEngineReferences": false
+}

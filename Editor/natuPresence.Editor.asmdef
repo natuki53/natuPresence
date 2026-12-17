@@ -1,0 +1,32 @@
+{
+    "name": "natuPresence.Editor",
+    "rootNamespace": "Natu.Presence",
+    "references": [],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.vrchat.base",
+            "expression": "",
+            "define": "NATUPRESENCE_VRC_BASE"
+        },
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "",
+            "define": "NATUPRESENCE_VRC_AVATARS"
+        },
+        {
+            "name": "com.vrchat.worlds",
+            "expression": "",
+            "define": "NATUPRESENCE_VRC_WORLDS"
+        }
+    ],
+    "noEngineReferences": false
+}

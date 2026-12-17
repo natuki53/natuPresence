@@ -1,0 +1,13 @@
+{
+  "name": "com.natuki.natupresence",
+  "displayName": "natuPresence",
+  "version": "0.1.0",
+  "license": "MIT",
+  "author": { "name": "natuki53" },
+  "unity": "2022.3",
+  "documentationUrl": "https://natuki53.github.io/natuPresence/guide/",
+  "changelogUrl": "https://github.com/natuki53/natuPresence/releases",
+  "licensesUrl": "https://github.com/natuki53/natuPresence/blob/main/LICENSE.md",
+  "description": "VRChat のアバター改変やワールド制作の状況を Discord に表示し、複数の Unity プロジェクトの作業時間をまとめて記録する Unity エディター拡張です。",
+  "vpmDependencies": {}
+}

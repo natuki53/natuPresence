@@ -1,0 +1,14 @@
+title: natuPresence
+lang: ja
+baseurl: /natuPresence
+repository: natuki53/natuPresence
+include:
+  - "discord-assets~"
+exclude:
+  - "*.meta"
+  - "**/*.meta"
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default

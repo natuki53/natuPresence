@@ -1,0 +1,457 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using Natu.Presence.Discord;
+using Natu.Presence.Projects;
+using Natu.Presence.Settings;
+using Natu.Presence.Storage;
+using Natu.Presence.UI;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace Natu.Presence.Tests
+{
+    /// <summary>同意から送信・記録・終了までを、Discord の代わりと一時フォルダーを使って通しで確かめる。</summary>
+    internal sealed class RuntimeTests : TemporaryDataTest
+    {
+        private static readonly string[] StateKeys = { "instance", "startedUtc", "tracker", "lastInteraction", "activeBuildTarget" };
+
+        private FakeDiscord _discord;
+        private PresenceRuntime _runtime;
+        private PresenceRuntime _previous;
+        private string _projectRoot;
+
+        [SetUp]
+        public void SetUp()
+        {
+            ClearState();
+            _discord = new FakeDiscord();
+            _projectRoot = Path.Combine(Folder, "TestProject");
+            Directory.CreateDirectory(_projectRoot);
+            _previous = PresenceRuntime.Current;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _runtime?.Dispose();
+            PresenceRuntime.Current = _previous;
+            ClearState();
+        }
+
+        private static void ClearState()
+        {
+            foreach (var key in StateKeys) SessionState.EraseString(Product.Name + "." + key);
+            SessionState.EraseBool(Product.Name + ".manualConnect");
+        }
+
+        private PresenceRuntime Launch(IRpcConnector connector = null)
+        {
+            _runtime = new PresenceRuntime(Data, Clock, connector ?? _discord, _projectRoot);
+            _runtime.Start();
+            return _runtime;
+        }
+
+        private void Pump(Func<bool> until, string message) => Wait.Until(() =>
+        {
+            Clock.Advance(1000);
+            _runtime.Update();
+            return until();
+        }, message);
+
+        private void Consent(bool share, bool track)
+        {
+            _runtime.Settings.SaveConsent(share, track);
+            Pump(() => _runtime.Project != null, "project is identified");
+        }
+
+        private HistoryTotals ReadTotals()
+        {
+            using (var store = OpenStore()) return store.GetTotals();
+        }
+
+        [Test]
+        public void DoesNothingBeforeConsent()
+        {
+            Launch();
+            for (var i = 0; i < 30; i++)
+            {
+                Clock.Advance(1000);
+                _runtime.Update();
+            }
+            Assert.That(_runtime.IsActive || _runtime.IsTracking, Is.False);
+            Assert.That(_discord.Attempts, Is.Zero);
+            Assert.That(Directory.Exists(Data.Root), Is.False, "データフォルダーも作らない");
+            Assert.That(File.Exists(ProjectIdentityService.MarkerFile(_projectRoot)), Is.False, "プロジェクトも変更しない");
+        }
+
+        [Test]
+        public void DecliningEverythingKeepsItOff()
+        {
+            Launch();
+            _runtime.Settings.SaveConsent(false, false);
+            Clock.Advance(10_000);
+            _runtime.Update();
+            Assert.That(_runtime.IsActive, Is.False);
+            Assert.That(File.Exists(Data.HistoryFile), Is.False);
+            Assert.That(_discord.Attempts, Is.Zero);
+        }
+
+        [Test]
+        public void ConnectsWithoutEnteringAnIdAcrossProjects()
+        {
+            Launch();
+            ConsentView.Save(_runtime, true, false, Assert.Fail);
+            Pump(() => _discord.Payloads.Count > 0, "presence is sent");
+            Assert.That(_discord.Sent[0].Body, Is.EqualTo(RpcMessages.Handshake(Product.DiscordApplicationId)));
+            Assert.That(_runtime.Settings.GetGlobal(SettingKeys.ApplicationId), Is.Empty);
+            Assert.That(_discord.Payloads[0], Does.Contain("\"name\":\"Unity"));
+            Assert.That(_discord.Payloads[0], Does.Contain("TestProject"));
+            Assert.That(File.ReadAllText(Data.SettingsFile), Does.Not.Contain(SettingKeys.ApplicationId.Name));
+            var text = Localization.Localizer.For(DisplayLanguage.Japanese);
+            Assert.That(PresenceWindow.StatusText(_runtime, text), Is.EqualTo(text.Get("discord.Connected")));
+            _runtime.Dispose();
+
+            // Unity を開き直し、別のプロジェクトで起動した状態。画面を開かず、何も操作しない。
+            ClearState();
+            _discord = new FakeDiscord();
+            _projectRoot = Path.Combine(Folder, "AnotherProject");
+            Directory.CreateDirectory(_projectRoot);
+            Launch();
+            Pump(() => _discord.Payloads.Any(p => p.Contains("\"activity\"")), "presence is sent again");
+            Assert.That(_discord.Sent[0].Body, Is.EqualTo(RpcMessages.Handshake(Product.DiscordApplicationId)));
+        }
+
+        [Test]
+        public void SharesProjectOnlyWhenSelectedAndRespectsProjectOverrides()
+        {
+            Launch();
+            _runtime.Settings.SetGlobal(SettingKeys.PresenceLanguage, DisplayLanguage.Japanese);
+            ConsentView.Save(_runtime, true, false, Assert.Fail, showProjectName: true);
+            Pump(() => _discord.Payloads.Count > 0, "first activity");
+            Assert.That(_discord.Payloads[0], Does.Contain("\"state\":\"プロジェクト : TestProject\""));
+            _runtime.Settings.SetProject(SettingKeys.ShowProjectName, false);
+            Assert.That(_runtime.ComposePreview().State, Is.Null);
+        }
+
+        [Test]
+        public void KeepsCustomIdUntilCleared()
+        {
+            Launch();
+            _runtime.Settings.SetGlobal(SettingKeys.ApplicationId, " " + DiscordTests.TestApplicationId + " ");
+            ConsentView.Save(_runtime, true, false, Assert.Fail);
+            Pump(() => _discord.Payloads.Count > 0, "custom app connected");
+            Assert.That(_discord.Sent[0].Body, Is.EqualTo(RpcMessages.Handshake(DiscordTests.TestApplicationId)));
+            Assert.That(_discord.Payloads[0], Does.Not.Contain("\"name\":"));
+
+            _runtime.Settings.SetGlobal(SettingKeys.ApplicationId, "  ");
+            Pump(() => _discord.Connections == 2 && _runtime.DiscordStatus == RpcStatus.Connected, "default app connected");
+            Assert.That(_discord.Sent[0].Body, Is.EqualTo(RpcMessages.Handshake(Product.DiscordApplicationId)));
+        }
+
+        [Test]
+        public void InvalidCustomIdDoesNotFallBackToDefault()
+        {
+            Launch();
+            _runtime.Settings.SetGlobal(SettingKeys.ApplicationId, "123");
+            Consent(true, false);
+            Pump(() => _runtime.IsActiveProject, "active project");
+            Assert.That(_discord.Attempts, Is.Zero);
+            var text = Localization.Localizer.For(DisplayLanguage.English);
+            Assert.That(PresenceWindow.StatusText(_runtime, text), Is.EqualTo(text.Get("discord.NotConfigured")));
+            _runtime.Settings.SetGlobal(SettingKeys.ApplicationId, "");
+            Pump(() => _discord.Payloads.Count > 0, "clearing an invalid override restores sharing");
+        }
+
+        [Test]
+        public void SharingOnlyDoesNotRecordTime()
+        {
+            Launch();
+            Consent(true, false);
+            Pump(() => _discord.Payloads.Count > 0, "presence is sent");
+            _runtime.Dispose();
+            var totals = ReadTotals();
+            Assert.That((totals.Sessions, totals.WorkMs), Is.EqualTo((0, 0L)));
+        }
+
+        [Test]
+        public void RecordingOnlyDoesNotContactDiscord()
+        {
+            Launch();
+            Consent(false, true);
+            Pump(() => _runtime.IsTracking && _runtime.IsActiveProject, "tracking");
+            Work(60);
+            _runtime.Dispose();
+            Assert.That(_discord.Attempts, Is.Zero);
+            Assert.That(ReadTotals().WorkMs, Is.GreaterThan(30_000));
+        }
+
+        /// <summary>毎秒操作しながら作業した状態にする。</summary>
+        private void Work(int seconds)
+        {
+            for (var i = 0; i < seconds; i++)
+            {
+                Clock.Advance(1000);
+                _runtime.MarkInteractionForTest();
+                _runtime.Update();
+                Thread.Sleep(5);
+            }
+        }
+
+        [Test]
+        public void WaitsForManualConnectionAndReusesUnchangedPreview()
+        {
+            Launch();
+            _runtime.Settings.SetGlobal(SettingKeys.AutoConnect, false);
+            Consent(true, false);
+            for (var i = 0; i < 5; i++) Pump(() => true, "tick");
+            Assert.That(_runtime.DiscordStatus, Is.EqualTo(RpcStatus.Idle));
+            Assert.That(_discord.Attempts, Is.Zero);
+            var first = _runtime.ComposePreview();
+            Pump(() => true, "tick");
+            Assert.That(_runtime.ComposePreview(), Is.SameAs(first), "変化がなければ作り直さない");
+            _runtime.Settings.SetGlobal(SettingKeys.Mode, PresenceMode.Simple);
+            Assert.That(_runtime.ComposePreview(), Is.Not.SameAs(first));
+            _runtime.Reconnect();
+            Pump(() => _discord.Payloads.Count > 0, "manual connection");
+            Assert.That(_discord.Sent[0].Body, Is.EqualTo(RpcMessages.Handshake(Product.DiscordApplicationId)));
+        }
+
+        [Test]
+        public void StopsAndClearsWhenPrivacyChanges()
+        {
+            Launch();
+            Consent(true, true);
+            Pump(() => _discord.Payloads.Count == 1, "shown");
+            _runtime.Settings.SetGlobal(SettingKeys.Privacy, PrivacyMode.Stopped);
+            Wait.Until(() => _discord.Payloads.Count == 2, "cleared");
+            Assert.That(_discord.Payloads[1], Does.Not.Contain("\"activity\""));
+            Assert.That(_runtime.IsTracking, Is.True, "記録は共有の設定に影響されない");
+        }
+
+        [Test]
+        public void HidesPrivateProjectFromTheFirstMessage()
+        {
+            Launch();
+            Consent(true, false);
+            Pump(() => _discord.Payloads.Count == 1, "shown");
+            _runtime.Settings.SetProject(SettingKeys.Privacy, PrivacyMode.Stopped);
+            _runtime.Dispose();
+            ClearState();
+
+            _discord = new FakeDiscord();
+            Launch();
+            Pump(() => _runtime.Project != null, "project is identified");
+            for (var i = 0; i < 20; i++)
+            {
+                Clock.Advance(1000);
+                _runtime.Update();
+                Thread.Sleep(5);
+            }
+            Assert.That(_discord.Attempts, Is.Zero);
+        }
+
+        [TestCase("resume")]
+        [TestCase("hidden")]
+        [TestCase("off")]
+        public void RechecksPrivacyBeforeReusingPipe(string action)
+        {
+            using (var server = new FakeDiscordPipe())
+            {
+                Launch(new DiscordConnector(server.Name));
+                Consent(true, false);
+                // 実際の IPC は実時間で応答する。接続開始後にテスト時計を早送りすると、
+                // READY を受け取る前にハンドシェイクの期限が切れてしまう。
+                Pump(() => _runtime.DiscordStatus != RpcStatus.Idle, "connection started");
+                Wait.Until(() => _runtime.LastSentUtc.HasValue &&
+                    server.Received.Any(f => f.Opcode == RpcOpcode.Frame && f.Body.Contains("\"activity\"")), "first activity");
+                var project = _runtime.Project.Id;
+                var sent = _runtime.LastSentUtc;
+                _runtime.Shutdown(true);
+                var settings = new SettingsStore(Data);
+                settings.OpenProject(project);
+                if (action == "hidden") settings.SetProject(SettingKeys.Privacy, PrivacyMode.Stopped);
+                if (action == "off") settings.SaveConsent(false, false);
+                Launch(new DiscordConnector(server.Name));
+                if (action == "resume")
+                {
+                    Pump(() => _runtime.DiscordStatus == RpcStatus.Connected, "resume");
+                    Assert.That(_runtime.LastSentUtc, Is.EqualTo(sent));
+                    Assert.That(server.Received.Count, Is.EqualTo(2));
+                    _runtime.Dispose();
+                    Wait.Until(() => server.Received.Last().Opcode == RpcOpcode.Close, "normal exit");
+                }
+                else
+                {
+                    Pump(() => server.Disconnections == 1, "privacy closes retained connection");
+                    Assert.That(server.Received.Count, Is.EqualTo(2), "do not publish again");
+                }
+                Assert.That(server.Connections, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void ContinuesSessionAcrossDomainReload()
+        {
+            Launch();
+            Consent(true, true);
+            Pump(() => _runtime.IsTracking && _runtime.IsActiveProject, "tracking");
+            Work(30);
+            _runtime.Shutdown(true);
+            Assert.That(_discord.Payloads.Last(), Does.Not.Contain("\"activity\""), "引き継げない通信方式では表示を解除する");
+
+            Clock.Advance(5000);
+            Launch();
+            Pump(() => _runtime.IsTracking && _runtime.IsActiveProject, "tracking again");
+            Work(30);
+            _runtime.Dispose();
+            using (var store = OpenStore())
+            {
+                var session = store.GetSessions(null, 10, 0).Single();
+                Assert.That(session.State, Is.EqualTo(SessionStatus.Closed));
+                Assert.That(session.WorkMs, Is.GreaterThan(50_000));
+            }
+        }
+
+        [Test]
+        public void RecordsBuildTimeAndOutcome()
+        {
+            Launch();
+            Consent(true, true);
+            Pump(() => _runtime.IsTracking && _discord.Payloads.Count == 1, "started");
+            Work(20);
+            _runtime.Operations.Begin(ActivityKind.Building, Clock.Stamp, null, 3_600_000);
+            Assert.That(_runtime.Snapshot.Activity.Kind, Is.EqualTo(ActivityKind.Building), "更新を待たずに反映する");
+            Clock.Advance(15_000); // メインスレッドが止まっている間
+            _runtime.ReportOutcome(WorkEventKind.Build, WorkEventOutcome.Success);
+            _runtime.Operations.End(ActivityKind.Building, Clock.Stamp);
+            Assert.That(_runtime.Snapshot.Activity.Kind, Is.Not.EqualTo(ActivityKind.Building));
+
+            _runtime.Operations.Begin(ActivityKind.Uploading, Clock.Stamp, null, 3_600_000);
+            Clock.Advance(1000);
+            _runtime.Operations.End(ActivityKind.Uploading, Clock.Stamp); // 成功の通知がない = 失敗または中止
+            Work(5);
+            _runtime.Dispose();
+            var totals = ReadTotals();
+            Assert.That((totals.Builds, totals.Uploads), Is.EqualTo((1, 0)));
+            Assert.That(totals.ProcessingMs, Is.GreaterThanOrEqualTo(16_000));
+            Assert.That(totals.WorkMs, Is.LessThan(40_000));
+        }
+
+        [Test]
+        public void DeletesHistoryWithoutBringingItBack()
+        {
+            Launch();
+            Consent(false, true);
+            Pump(() => _runtime.IsTracking, "tracking");
+            Work(120);
+            _runtime.SaveUnsavedTime();
+            var deleted = false;
+            _runtime.History.Changed += () => deleted = true;
+            _runtime.DeleteHistory(null, e => throw e);
+            Pump(() => deleted, "deleted");
+            _runtime.Dispose();
+            Assert.That(ReadTotals().WorkMs, Is.LessThan(60_000));
+        }
+
+        [Test]
+        public void KeepsRunningWhenHistoryCannotBeOpened()
+        {
+            Directory.CreateDirectory(Data.HistoryFile); // ファイルを作れない状態
+            Launch();
+            Consent(true, true);
+            Pump(() => _runtime.History.Status == HistoryStatus.Failed && _discord.Payloads.Count > 0, "presence works without history");
+            Assert.That(_runtime.History.ErrorKey, Is.EqualTo("storage.error.open"));
+        }
+
+        [TestCase(DisplayLanguage.Japanese)]
+        [TestCase(DisplayLanguage.English)]
+        public void BuildsEveryPage(DisplayLanguage language)
+        {
+            Launch();
+            _runtime.Settings.SetGlobal(SettingKeys.UiLanguage, language);
+            Consent(true, true);
+            Work(10);
+            _runtime.SaveUnsavedTime();
+            var text = Localization.Localizer.For(language);
+            var pages = new PresencePage[]
+            {
+                new DashboardPage(_runtime, text), new PresenceSettingsPage(_runtime, text, _ => { }), new ProjectsPage(_runtime, text, _ => { }),
+                new HistoryPage(_runtime, text), new SettingsPage(_runtime, text, _ => { }), new AboutPage(_runtime, text),
+            };
+            foreach (var file in new[] { "PRIVACY.md", "LICENSE.md", "THIRD_PARTY_NOTICES.md", Product.GuidePath })
+            {
+                var page = new UnityEngine.UIElements.VisualElement();
+                DocumentWindow.Render(File.ReadAllText(Path.GetFullPath(Product.PackageRoot + "/" + file)), page);
+                Assert.That(page.childCount, Is.GreaterThan(2), file);
+            }
+            foreach (var page in pages)
+            {
+                page.Refresh();
+                page.Tick();
+            }
+            for (var i = 0; i < 20; i++)
+            {
+                _runtime.Update();
+                Clock.Advance(1000);
+                Thread.Sleep(10);
+            }
+            var consent = new ConsentView(_runtime, text, _ => { });
+            Assert.That(consent.childCount, Is.GreaterThan(0));
+            Assert.That(consent.Q<TextField>(), Is.Null);
+            UnityEngine.TestTools.LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
+        public void TextSurvivesOpeningAScene()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using (var font = new WindowFont())
+            {
+                font.Apply(root);
+                var asset = root.style.unityFontDefinition.value.fontAsset;
+                if (asset == null) Assert.Ignore("この環境には対象の日本語フォントがありません。");
+                var japanese = asset.fallbackFontAssetTable[0];
+                var characters = new string(Enumerable.Range(0x4E00, 400).Select(c => (char)c).ToArray());
+                japanese.TryAddCharacters(characters);
+                Assert.That(japanese.atlasTextures.Length, Is.GreaterThan(1));
+                font.Maintain();
+                UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene);
+                foreach (var item in new[] { asset, japanese })
+                {
+                    Assert.That(item.material != null);
+                    Assert.That(item.atlasTextures.All(t => t != null));
+                }
+
+                UnityEngine.Object.DestroyImmediate(japanese.atlasTextures[0]);
+                font.Maintain();
+                var rebuilt = root.style.unityFontDefinition.value.fontAsset;
+                Assert.That(rebuilt != null && rebuilt.atlasTextures.All(t => t != null));
+            }
+        }
+
+        [Test]
+        public void OfflineGuideKeepsInstructionsWithoutOnlineScreenshots()
+        {
+            var page = new UnityEngine.UIElements.VisualElement();
+            DocumentWindow.Render("前の手順\n![画面](https://example.com/sample.png)\n次の手順", page);
+            Assert.That(page.childCount, Is.EqualTo(2));
+            Assert.That(((UnityEngine.UIElements.Label)page[0]).text, Is.EqualTo("前の手順"));
+            Assert.That(((UnityEngine.UIElements.Label)page[1]).text, Is.EqualTo("次の手順"));
+        }
+
+        [Test]
+        public void NamesAreShownAsWritten()
+        {
+            var page = new UnityEngine.UIElements.VisualElement();
+            DocumentWindow.Render(@"`%LOCALAPPDATA%\natuPresence`", page);
+            var label = (UnityEngine.UIElements.Label)page[0];
+            Assert.That(label.text, Is.EqualTo(@"%LOCALAPPDATA%\natuPresence"));
+            Assert.That(label.parseEscapeSequences, Is.False);
+            Assert.That(label.enableRichText, Is.False);
+        }
+    }
+}

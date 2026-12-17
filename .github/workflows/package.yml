@@ -1,0 +1,14 @@
+name: Package
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate Unity metadata and build ZIP
+        shell: pwsh
+        run: ./.github/package.ps1

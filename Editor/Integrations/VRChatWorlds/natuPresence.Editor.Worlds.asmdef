@@ -1,0 +1,33 @@
+{
+    "name": "natuPresence.Editor.Worlds",
+    "rootNamespace": "Natu.Presence.Integrations.VRChat",
+    "references": [
+        "natuPresence.Editor",
+        "natuPresence.Editor.VRChat",
+        "VRC.SDKBase",
+        "VRC.SDKBase.Editor",
+        "VRC.SDK3",
+        "VRC.SDK3.Editor",
+        "VRC.Udon"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "NATUPRESENCE_VRC_WORLDS_API",
+        "UDON"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.vrchat.worlds",
+            "expression": "3.7.6",
+            "define": "NATUPRESENCE_VRC_WORLDS_API"
+        }
+    ],
+    "noEngineReferences": false
+}

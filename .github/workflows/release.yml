@@ -1,0 +1,32 @@
+name: Release natuPresence
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  release:
+    if: github.repository == 'natuki53/natuPresence' && !github.event.repository.private && vars.VPM_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check tag and build package
+        shell: pwsh
+        run: |
+          $m = Get-Content package.json -Raw | ConvertFrom-Json
+          if ($m.version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or
+              $env:GITHUB_REF_NAME -cne "v$($m.version)" -or
+              $m.name -cne 'com.natuki.natupresence' -or
+              $m.displayName -cne 'natuPresence' -or
+              @($m.vpmDependencies.psobject.Properties).Count -ne 0 -or
+              $m.dependencies -or $m.legacyPackages) { throw 'Unexpected package, dependencies or tag' }
+          ./.github/package.ps1
+          "ZIP=$($m.name)-$($m.version).zip" >> $env:GITHUB_ENV
+      - name: Publish versioned ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$ZIP" --verify-tag --generate-notes

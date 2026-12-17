@@ -1,0 +1,79 @@
+---
+home: true
+layout: default
+---
+<main id="guide">
+  <section class="hero" aria-labelledby="natupresence">
+    <div class="intro">
+      <div class="copy">
+        <h1 id="natupresence">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="./assets/brand/natuPresence-text-white.svg">
+            <img width="2142" height="200" src="./assets/brand/natuPresence-text-black.svg" alt="natuPresence">
+          </picture>
+        </h1>
+        <p>VRChat のアバター改変やワールド制作を Discord に表示。<br>Unity での作業時間をプロジェクトごとに記録します。</p>
+        <div class="start">
+          <a href="https://natuki53.github.io/vpm/">VCC / ALCOM に追加</a>
+          <a href="./guide/">操作ガイド</a>
+        </div>
+      </div>
+      <div class="demo">
+        <div class="profile">
+          <div class="caption">Discord での表示例</div>
+          <div class="activity">
+            <div class="icons">
+              <img id="large" src="./discord-assets~/simple_main.png" width="88" height="88" alt="">
+              <img id="small" src="./discord-assets~/simple_edit.png" width="34" height="34" alt="">
+            </div>
+            <div>
+              <strong>Unity (Windows)</strong>
+              <div id="detail" aria-live="polite">lilToon を調整中</div>
+              <div>プロジェクト : Sakura</div>
+              <div class="timer"><svg width="16" height="16" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2"/></svg><span>00:24:08</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="styles" role="group" aria-label="表示例の絵柄を変更" hidden>
+          <button data-style="simple" aria-pressed="true">シンプル</button>
+          <button data-style="cute" aria-pressed="false">かわいい</button>
+          <button data-style="cool" aria-pressed="false">かっこいい</button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div class="features">
+    <section>
+      <a href="./guide/#作業内容の検知">
+        <div class="sample presence"><img src="./assets/screenshots/presence.png" width="1170" height="1020" alt="lilToon を調整中と表示された送信プレビュー"></div>
+        <h2>いまの作業を伝える</h2>
+      </a>
+      <p>衣装の調整からビルド、アップロードまで、編集に合わせて自動で表示が変わります。Application ID の入力は不要です。</p>
+    </section>
+    <section>
+      <a href="./guide/#作業時間を確認する">
+        <div class="sample"><img src="./assets/screenshots/dashboard.png" width="1260" height="1068" alt="日別の作業時間を示す棒グラフ"></div>
+        <h2>制作時間を振り返る</h2>
+      </a>
+      <p>プロジェクトごとの作業時間をグラフで比較。離席や処理待ちを分けて記録し、JSON や CSV に書き出せます。</p>
+    </section>
+    <section>
+      <a href="./guide/#表示する内容を選ぶ">
+        <div class="sample settings"><img src="./assets/screenshots/presence.png" width="1170" height="1020" alt="プロジェクト名やシーン名の公開設定"></div>
+        <h2>公開する情報を選ぶ</h2>
+      </a>
+      <p>プロジェクト名を隠したり、未公開の作品だけ共有を止めたりできます。Discord に表示せず、この PC に記録だけ残すこともできます。</p>
+    </section>
+  </div>
+</main>
+<footer>
+  <div>
+    <a href="./guide/#インストール">インストール方法</a>
+    <a href="./guide/#よくある質問">よくある質問</a>
+    <a href="https://github.com/natuki53/natuPresence/blob/main/PRIVACY.md">プライバシー</a>
+    <a href="https://github.com/natuki53/natuPresence/releases">更新履歴</a>
+    <a href="https://github.com/natuki53/natuPresence/issues">不具合の報告</a>
+  </div>
+  <p>© natuki53</p>
+</footer>
+<script src="./assets/js/home.js"></script>
