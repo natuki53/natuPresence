@@ -47,7 +47,7 @@ Discord への表示と作業時間の記録は、別々にオン・オフでき
 
 - Unity 2022.3 (VRChat が指定するバージョン)
 - VRChat SDK - Avatars / Worlds は任意です。導入していないプロジェクトでも使えます。
-- Windows で動作を確認しています。macOS と Linux 向けの処理も含みますが、動作は未確認です。
+- Windows と macOS（Apple Silicon）の Unity 2022.3.22f1 で動作を確認しています。Linux は実機未確認です。
 
 ## ライセンス
 

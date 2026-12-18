@@ -62,8 +62,11 @@ namespace Natu.Presence.UI
             if (asset == null || asset.material == null) return false;
             asset.hideFlags = HideFlags.HideAndDontSave;
             asset.material.hideFlags = HideFlags.HideAndDontSave;
-            foreach (var texture in asset.atlasTextures)
+            // 配列には次のアトラス用の空き枠もある。使用中のテクスチャだけを保護する。
+            var textures = asset.atlasTextures;
+            for (var i = 0; i < asset.atlasTextureCount; i++)
             {
+                var texture = textures[i];
                 if (texture == null) return false;
                 texture.hideFlags = HideFlags.HideAndDontSave;
             }
@@ -74,7 +77,11 @@ namespace Natu.Presence.UI
         {
             var regular = Keep(FromEditor("Fonts/Inter/Inter-Regular.ttf"));
             var bold = Keep(FromEditor("Fonts/Inter/Inter-SemiBold.ttf"));
+#if UNITY_EDITOR_OSX
+            var japanese = Keep(FromSystem("W3", "Regular"));
+#else
             var japanese = Keep(FromSystem("Regular", "W3"));
+#endif
             if (regular == null || bold == null || japanese == null)
             {
                 Release();

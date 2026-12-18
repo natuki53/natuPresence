@@ -1,7 +1,7 @@
 {
   "name": "com.natuki.natupresence",
   "displayName": "natuPresence",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "author": { "name": "natuki53" },
   "unity": "2022.3",

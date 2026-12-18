@@ -16,6 +16,8 @@ namespace Natu.Presence.UI
         private const string MenuRoot = "Tools/" + Product.Name + "/";
         private const string PauseMenu = MenuRoot + "Discord への共有を一時停止";
         private const float NarrowWidth = 560;
+        // サイドバーと余白を除いて、集計欄の各列に約 150px を確保する。
+        private const float FourColumnWidth = 760;
 
         [SerializeField] private int _page;
 
@@ -118,6 +120,8 @@ namespace Natu.Presence.UI
             (_font = _font ?? new WindowFont()).Apply(root);
             root.UnregisterCallback<GeometryChangedEvent>(OnResize);
             root.RegisterCallback<GeometryChangedEvent>(OnResize);
+            // 初回の Tick より前にウィンドウの幅が確定していることがある。
+            ApplyLayout(root, root.layout.width);
 
             _notices = new VisualElement().Class("np-notices").AddTo(root);
             _consent = new ConsentView(_runtime, _text, message => ShowNotification(new GUIContent(message))).AddTo(root);
@@ -173,7 +177,13 @@ namespace Natu.Presence.UI
         }
 
         private void OnResize(GeometryChangedEvent change) =>
-            rootVisualElement.EnableInClassList("np-narrow", change.newRect.width < NarrowWidth);
+            ApplyLayout(rootVisualElement, change.newRect.width);
+
+        internal static void ApplyLayout(VisualElement root, float width)
+        {
+            root.EnableInClassList("np-narrow", width < NarrowWidth);
+            root.EnableInClassList("np-two-columns", width < FourColumnWidth);
+        }
 
         private void UpdateStatus()
         {

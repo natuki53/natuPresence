@@ -406,6 +406,25 @@ namespace Natu.Presence.Tests
         }
 
         [Test]
+        public void AppliesWindowLayoutAtInitialWidthAndAfterResizing()
+        {
+            var root = new VisualElement();
+            void Check(float width, bool narrow, bool twoColumns)
+            {
+                PresenceWindow.ApplyLayout(root, width);
+                Assert.That(root.ClassListContains("np-narrow"), Is.EqualTo(narrow), $"navigation at {width}");
+                Assert.That(root.ClassListContains("np-two-columns"), Is.EqualTo(twoColumns), $"dashboard at {width}");
+            }
+
+            Check(360, true, true);
+            Check(559, true, true);
+            Check(560, false, true);
+            Check(759, false, true);
+            Check(760, false, false);
+            Check(360, true, true);
+        }
+
+        [Test]
         public void TextSurvivesOpeningAScene()
         {
             var root = new UnityEngine.UIElements.VisualElement();
@@ -417,19 +436,31 @@ namespace Natu.Presence.Tests
                 var japanese = asset.fallbackFontAssetTable[0];
                 var characters = new string(Enumerable.Range(0x4E00, 400).Select(c => (char)c).ToArray());
                 japanese.TryAddCharacters(characters);
-                Assert.That(japanese.atlasTextures.Length, Is.GreaterThan(1));
+                var count = japanese.atlasTextureCount;
+                Assert.That(count, Is.GreaterThan(1));
+                // フォントによっては配列がちょうど埋まるため、空き枠のある状態を必ず検査する。
+                if (japanese.atlasTextures.Length == count)
+                {
+                    var textures = japanese.atlasTextures;
+                    Array.Resize(ref textures, count + 1);
+                    japanese.atlasTextures = textures;
+                }
                 font.Maintain();
+                Assert.That(root.style.unityFontDefinition.value.fontAsset, Is.SameAs(asset));
                 UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene);
+                Assert.That(japanese.atlasTextureCount, Is.EqualTo(count));
                 foreach (var item in new[] { asset, japanese })
                 {
                     Assert.That(item.material != null);
-                    Assert.That(item.atlasTextures.All(t => t != null));
+                    Assert.That(item.atlasTextures.Take(item.atlasTextureCount).All(t => t != null));
                 }
 
-                UnityEngine.Object.DestroyImmediate(japanese.atlasTextures[0]);
+                UnityEngine.Object.DestroyImmediate(japanese.atlasTextures[count - 1]);
                 font.Maintain();
                 var rebuilt = root.style.unityFontDefinition.value.fontAsset;
-                Assert.That(rebuilt != null && rebuilt.atlasTextures.All(t => t != null));
+                Assert.That(rebuilt, Is.Not.SameAs(asset));
+                Assert.That(rebuilt != null && rebuilt.atlasTexture != null);
+                Assert.That(rebuilt.fallbackFontAssetTable[0].atlasTexture != null);
             }
         }
 
