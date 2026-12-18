@@ -6,7 +6,7 @@ natuPresence は、VRChat のアバター改変やワールド制作の状況を
 
 ## インストール
 
-Unity 2022.3 のプロジェクトを用意します。VRChat SDK は任意です。Windows 版 Unity 2022.3.22f1 で確認しています。macOS と Linux の実機では未確認です。
+Unity 2022.3 のプロジェクトを用意します。VRChat SDK は任意です。Windows と macOS（Apple Silicon）の Unity 2022.3.22f1 で動作を確認しています。Linux は実機未確認です。
 
 1. [配布ページ](https://natuki53.github.io/vpm/) で **VCC / ALCOM に追加** を押し、リポジトリ名が **natuki53** であることを確認して登録します。すでに登録済みなら手順 2 へ進みます。
 2. プロジェクトを選び、VCC では **Manage Project**、ALCOM では **管理** を開きます。
@@ -23,7 +23,7 @@ https://natuki53.github.io/vpm/index.json
 
 ### ZIP から導入する場合
 
-[GitHub Releases](https://github.com/natuki53/natuPresence/releases/latest) の **com.natuki.natupresence-0.1.0.zip** をプロジェクトの外に展開します。Unity の **Window → Package Manager → ＋ → Add package from disk…** で展開先の **package.json** を選びます。使用中は展開先を移動せずに残してください。
+[GitHub Releases](https://github.com/natuki53/natuPresence/releases/latest) の **com.natuki.natupresence-0.1.1.zip** をプロジェクトの外に展開します。Unity の **Window → Package Manager → ＋ → Add package from disk…** で展開先の **package.json** を選びます。使用中は展開先を移動せずに残してください。
 
 ## 初回設定
 

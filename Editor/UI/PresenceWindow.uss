@@ -83,8 +83,8 @@
 /* ダッシュボード */
 .np-tiles { flex-direction: row; flex-wrap: wrap; flex-shrink: 0; margin-bottom: 14px; }
 .np-tile-slot { width: 25%; padding: 0 0 6px 0; }
-.np-narrow .np-tile-slot { width: 50%; }
-.np-tile-label { margin: 0; padding: 0; opacity: 0.75; }
+.np-two-columns .np-tile-slot { width: 50%; }
+.np-tile-label { margin: 0; padding: 0; opacity: 0.75; white-space: normal; }
 .np-tile-value { margin: 2px 0 0 0; padding: 0; font-size: 15px; -unity-font-style: bold; }
 
 .np-chart { margin: 4px 3px; flex-shrink: 0; }
