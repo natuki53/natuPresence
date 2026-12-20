@@ -53,27 +53,14 @@ namespace Natu.Presence.Privacy
         /// <returns>何も公開しない設定なら null。</returns>
         public static PublicContext Create(in EditorSnapshot snapshot, ISettingsView settings)
         {
-            var privacy = settings.Get(SettingKeys.Privacy);
-            if (privacy == PrivacyMode.Stopped) return null;
+            var context = SharedActivity(snapshot, settings);
+            if (context == null) return null;
+            // 独自のアプリを使う場合は Discord に登録された名前に任せる。
+            context.ApplicationName = settings.Get(SettingKeys.ApplicationId) == "" ? "Unity" : null;
+            if (settings.Get(SettingKeys.Privacy) == PrivacyMode.GenericOnly ||
+                settings.Get(SettingKeys.Mode) == PresenceMode.Simple) return context;
 
-            var kind = ApplyWorkMode(snapshot.Kind, settings.Get(SettingKeys.Work));
-            var generic = ActivityKinds.GenericFor(kind);
-            // 「制作中であることだけ」の設定では、アバターとワールドの区別も含めない。
-            var context = new PublicContext
-            {
-                // 独自のアプリを使う場合は Discord に登録された名前に任せる。
-                ApplicationName = settings.Get(SettingKeys.ApplicationId) == "" ? "Unity" : null,
-                Activity = ActivityKind.GeneralEditing,
-            };
-            if (privacy == PrivacyMode.GenericOnly) return context;
-
-            var detailed = settings.Get(SettingKeys.ShowActivity) && settings.Get(SettingKeys.AutoDetect) &&
-                           settings.Get(SettingKeys.Mode) != PresenceMode.Simple && snapshot.Activity.Confidence >= Confidence.Inferred;
-            context.Kind = kind;
-            context.Activity = detailed ? snapshot.Activity.Kind : generic;
-            if (settings.Get(SettingKeys.ShowElapsed)) context.StartedUtc = snapshot.SessionStartedUtc;
-            if (settings.Get(SettingKeys.Mode) == PresenceMode.Simple) return context;
-
+            var kind = context.Kind;
             if (settings.Get(SettingKeys.ShowPlatform)) context.Platform = snapshot.Platform;
             if (settings.Get(SettingKeys.ShowProjectName)) context.Project = snapshot.ProjectName;
             if (settings.Get(SettingKeys.ShowAvatarName) && kind != ProjectKind.World) context.Avatar = snapshot.AvatarName;
@@ -82,6 +69,28 @@ namespace Natu.Presence.Privacy
             if (settings.Get(SettingKeys.ShowObjectName)) context.Object = snapshot.ObjectName;
             if (settings.Get(SettingKeys.ShowUnityVersion)) context.Unity = snapshot.UnityVersion;
             if (settings.Get(SettingKeys.ShowSdkVersion)) context.Sdk = snapshot.SdkVersion;
+            return context;
+        }
+
+        /// <summary>VRChat には共通項目だけを渡す。Discord の公開名や自由入力は含めない。</summary>
+        public static PublicContext CreateForChatbox(in EditorSnapshot snapshot, ISettingsView settings) =>
+            SharedActivity(snapshot, settings);
+
+        private static PublicContext SharedActivity(in EditorSnapshot snapshot, ISettingsView settings)
+        {
+            var privacy = settings.Get(SettingKeys.Privacy);
+            if (privacy == PrivacyMode.Stopped) return null;
+            if (privacy == PrivacyMode.GenericOnly) return new PublicContext { Activity = ActivityKind.GeneralEditing };
+
+            var kind = ApplyWorkMode(snapshot.Kind, settings.Get(SettingKeys.Work));
+            var detailed = settings.Get(SettingKeys.ShowActivity) && settings.Get(SettingKeys.AutoDetect) &&
+                           settings.Get(SettingKeys.Mode) != PresenceMode.Simple && snapshot.Activity.Confidence >= Confidence.Inferred;
+            var context = new PublicContext
+            {
+                Kind = kind,
+                Activity = detailed ? snapshot.Activity.Kind : ActivityKinds.GenericFor(kind),
+            };
+            if (settings.Get(SettingKeys.ShowElapsed)) context.StartedUtc = snapshot.SessionStartedUtc;
             return context;
         }
 

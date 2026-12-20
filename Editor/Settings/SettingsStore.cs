@@ -128,6 +128,13 @@ namespace Natu.Presence.Settings
 
         public void SetGlobal<T>(SettingKey<T> key, T value) => Update(_global, values => values[key.Name] = key.ToStored(value));
 
+        /// <summary>定期送信への切り替えと秒数を一度に保存し、古い間隔での送信を防ぐ。</summary>
+        public void SetChatboxInterval(int seconds) => Update(_global, values =>
+        {
+            values[SettingKeys.ChatboxSending.Name] = SettingKeys.ChatboxSending.ToStored(ChatboxMode.Periodic);
+            values[SettingKeys.ChatboxIntervalSeconds.Name] = SettingKeys.ChatboxIntervalSeconds.ToStored(seconds);
+        });
+
         public void SetProject<T>(SettingKey<T> key, T value)
         {
             if (!key.ProjectScoped || _project == null) throw new InvalidOperationException(key.Name);
@@ -139,7 +146,7 @@ namespace Natu.Presence.Settings
             if (_project != null) Update(_project, values => values.Remove(key.Name));
         }
 
-        public void SaveConsent(bool presence, bool tracking, bool? showProjectName = null) => Update(_global, values =>
+        public void SaveConsent(bool presence, bool tracking, bool? showProjectName = null, bool? chatbox = null) => Update(_global, values =>
         {
             if (!values.ContainsKey(SettingKeys.ConsentVersion.Name))
             {
@@ -149,6 +156,7 @@ namespace Natu.Presence.Settings
             values[SettingKeys.ConsentVersion.Name] = SettingKeys.CurrentConsentVersion;
             values[SettingKeys.ConsentPresence.Name] = presence;
             values[SettingKeys.ConsentTracking.Name] = tracking;
+            if (chatbox.HasValue) values[SettingKeys.ConsentChatbox.Name] = chatbox.Value;
             values[SettingKeys.PresenceEnabled.Name] = presence;
             values[SettingKeys.TrackingEnabled.Name] = tracking;
             if (presence && showProjectName.HasValue) values[SettingKeys.ShowProjectName.Name] = showProjectName.Value;
@@ -157,6 +165,8 @@ namespace Natu.Presence.Settings
         public bool HasDecidedConsent => GetGlobal(SettingKeys.ConsentVersion) >= SettingKeys.CurrentConsentVersion;
 
         public bool MayShare => HasDecidedConsent && GetGlobal(SettingKeys.ConsentPresence) && GetGlobal(SettingKeys.PresenceEnabled);
+
+        public bool MayUseChatbox => !_global.IsUnreadable && HasDecidedConsent && GetGlobal(SettingKeys.ConsentChatbox);
 
         /// <summary>空欄のときだけ共通 ID を使う。入力ミスの場合は別のアプリで共有しない。</summary>
         public string DiscordApplicationId
@@ -170,11 +180,12 @@ namespace Natu.Presence.Settings
 
         public bool MayTrack => HasDecidedConsent && GetGlobal(SettingKeys.ConsentTracking) && Get(SettingKeys.TrackingEnabled);
 
-        public void PollExternalChanges()
+        public bool PollExternalChanges()
         {
             var changed = _global.ReloadIfChanged();
             if (_project != null) changed |= _project.ReloadIfChanged();
             if (changed) Changed?.Invoke();
+            return changed;
         }
 
         private void Update(SettingsFile file, Action<Dictionary<string, object>> change)

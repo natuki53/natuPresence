@@ -8,6 +8,6 @@
   "documentationUrl": "https://natuki53.github.io/natuPresence/guide/",
   "changelogUrl": "https://github.com/natuki53/natuPresence/releases",
   "licensesUrl": "https://github.com/natuki53/natuPresence/blob/main/LICENSE.md",
-  "description": "VRChat のアバター改変やワールド制作の状況を Discord に表示し、複数の Unity プロジェクトの作業時間をまとめて記録する Unity エディター拡張です。",
+  "description": "アバター改変やワールド制作の状況を Discord や VRChat のチャットボックスに表示し、複数の Unity プロジェクトの作業時間をまとめて記録する Unity エディター拡張です。",
   "vpmDependencies": {}
 }

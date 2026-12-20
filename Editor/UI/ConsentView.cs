@@ -6,7 +6,7 @@ using UnityEngine.UIElements;
 
 namespace Natu.Presence.UI
 {
-    /// <summary>初回の説明と同意。共有と記録を別々に選べ、どちらも最初は選ばれていない。</summary>
+    /// <summary>初回の説明と同意。共有先と記録を別々に選べ、すべて初期状態はオフ。</summary>
     internal sealed class ConsentView : ScrollView
     {
         public ConsentView(PresenceRuntime runtime, Localizer text, Action<string> notify) : base(ScrollViewMode.Vertical)
@@ -24,19 +24,21 @@ namespace Natu.Presence.UI
             }.Class("np-option-toggle", "np-option-detail").AddTo(presence.parent);
             project.Show(false);
             presence.RegisterValueChangedCallback(change => project.Show(change.newValue));
+            var chatbox = Option(text, "consent.chatbox");
 
             Ui.Text(text.Get("consent.note"), "np-paragraph", "np-dim", "np-consent-note").AddTo(this);
             Ui.Row(
                 Ui.Button(text.Get("consent.start"), () =>
-                    Save(runtime, presence.value, tracking.value, () => notify(text.Get("settings.saveFailed")), project.value)),
+                    Save(runtime, presence.value, tracking.value, () => notify(text.Get("settings.saveFailed")), project.value, chatbox.value)),
                 Ui.Button(text.Get("about.privacy"), OpenPrivacyPolicy)).Class("np-consent-actions").AddTo(this);
         }
 
-        internal static void Save(PresenceRuntime runtime, bool share, bool track, Action failed, bool? showProjectName = null)
+        internal static void Save(PresenceRuntime runtime, bool share, bool track, Action failed, bool? showProjectName = null,
+            bool chatbox = false)
         {
             try
             {
-                runtime.Settings.SaveConsent(share, track, showProjectName);
+                runtime.Settings.SaveConsent(share, track, showProjectName, chatbox);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
