@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Natu.Presence.Chatbox;
 using Natu.Presence.Coordination;
 using Natu.Presence.Detection;
 using Natu.Presence.Discord;
@@ -30,6 +31,8 @@ namespace Natu.Presence
 
         private readonly DataDirectory _directory;
         private readonly IRpcConnector _connector;
+        private readonly ChatboxPublisher _chatbox;
+        private readonly ChatboxKeyMonitor _chatboxKeys;
         private readonly ProjectIdentityService _identityService;
         private readonly string _projectName;
         private readonly MainThreadDispatcher _dispatcher = new MainThreadDispatcher();
@@ -63,7 +66,8 @@ namespace Natu.Presence
         private long _pipeDeadline;
         private WorkTracker _tracker;
 
-        public PresenceRuntime(DataDirectory directory, IClock clock, IRpcConnector connector, string projectRoot)
+        public PresenceRuntime(DataDirectory directory, IClock clock, IRpcConnector connector, string projectRoot,
+            IChatboxSender chatboxSender = null, Func<ChatboxKeys> readChatKeys = null)
         {
             _directory = directory;
             _connector = connector;
@@ -71,6 +75,8 @@ namespace Natu.Presence
             _projectName = Path.GetFileName(projectRoot.TrimEnd('/', '\\'));
             _identityService = new ProjectIdentityService(projectRoot);
             Settings = new SettingsStore(directory);
+            _chatbox = new ChatboxPublisher(Settings, clock, chatboxSender ?? new OscChatboxSender());
+            _chatboxKeys = new ChatboxKeyMonitor(_chatbox.Pause, readChatKeys);
             History = new HistoryService(directory, clock, _dispatcher);
             Operations = new OperationTracker();
             Operations.Began += OnOperationsChanged;
@@ -108,6 +114,8 @@ namespace Natu.Presence
         public RpcStatus DiscordStatus => _discord?.Status ?? RpcStatus.Idle;
         public string DiscordError => _discord?.LastError;
         public DateTime? LastSentUtc => _discord?.LastSentUtc;
+        public DateTime? LastChatboxSentUtc => _chatbox.LastSentUtc;
+        public ChatboxStatus ChatboxState => _chatbox.Status(Snapshot, _coordinator?.Owned == true);
         public long UnsavedWorkMs => _tracker?.UnsavedWorkMs ?? 0;
 
         /// <summary>プロジェクトの識別結果や候補が変わったときに通知する。</summary>
@@ -117,6 +125,10 @@ namespace Natu.Presence
 
         public void Start()
         {
+            if (!_isEditorStartup && long.TryParse(SessionState.GetString(StatePrefix + "chatPauseUntil", ""), out var until))
+                _chatbox.Pause.Restore(SessionState.GetBool(StatePrefix + "chatTyping", false), until);
+            SessionState.EraseString(StatePrefix + "chatPauseUntil");
+            SessionState.EraseBool(StatePrefix + "chatTyping");
             if (_connector is DiscordConnector)
             {
                 _pendingPipe = DiscordPipeSession.Take(_instanceId);
@@ -143,6 +155,17 @@ namespace Natu.Presence
         {
             if (_disposed) return;
             _disposed = true;
+            _chatboxKeys.Dispose();
+            if (reloading && Settings.MayUseChatbox)
+            {
+                var pause = _chatbox.Pause.Save();
+                if (pause.Until > Clock.Stamp)
+                {
+                    SessionState.SetBool(StatePrefix + "chatTyping", pause.Typing);
+                    SessionState.SetString(StatePrefix + "chatPauseUntil", pause.Until.ToString());
+                }
+            }
+            _chatbox.Stop();
             Settings.Changed -= ApplySettings;
             if (_interaction != null) SessionState.SetString(StatePrefix + "lastInteraction", _interaction.Last.ToString());
             if (_tracker != null)
@@ -176,11 +199,14 @@ namespace Natu.Presence
                 Settings.DiscordApplicationId != _pendingPipe.ApplicationId ||
                 !(_manualConnect || Settings.GetGlobal(SettingKeys.AutoConnect)))) ReleasePendingPipe();
             _composedValid = false;
+            if (!Settings.MayUseChatbox || Settings.Get(SettingKeys.Privacy) == PrivacyMode.Stopped) _chatbox.Stop();
             if (!_active && Settings.HasDecidedConsent &&
-                (Settings.GetGlobal(SettingKeys.ConsentPresence) || Settings.GetGlobal(SettingKeys.ConsentTracking))) Activate();
+                (Settings.GetGlobal(SettingKeys.ConsentPresence) || Settings.GetGlobal(SettingKeys.ConsentTracking) ||
+                 Settings.MayUseChatbox)) Activate();
             if (Project == null) return;
             UpdateTracker();
             UpdateDiscord();
+            UpdateChatboxKeys();
         }
 
         private void Activate()
@@ -360,6 +386,44 @@ namespace Natu.Presence
             Snapshot = TakeSnapshot();
             TrackTime();
             UpdateDiscord();
+            UpdateChatbox(tickStarted: now);
+        }
+
+        private void UpdateChatboxKeys()
+        {
+            var automatic = Settings.MayUseChatbox && Settings.HasProject &&
+                            Settings.Get(SettingKeys.Privacy) != PrivacyMode.Stopped &&
+                            Settings.Get(SettingKeys.ChatboxSending) != ChatboxMode.Manual;
+            _chatboxKeys.SetActive(automatic && _coordinator.Owned && ChatboxPublisher.CanSend(ChatboxState));
+            if (!automatic) _chatbox.Pause.Restore(false, 0);
+        }
+
+        private bool UpdateChatbox(bool manual = false, long? tickStarted = null)
+        {
+            if (_disposed || Project == null) return false;
+            UpdateChatboxKeys();
+            return _chatbox.Send(Snapshot, _coordinator.Owned, manual, tickStarted);
+        }
+
+        public string ComposeChatboxPreview()
+        {
+            if (Project != null) return _chatbox.Preview(Snapshot);
+            // 全機能がオフでも、検知を始めずにデザインを比較できる。送信には使わない。
+            var world = PublicContext.ApplyWorkMode(Snapshot.Kind, Settings.Get(SettingKeys.Work)) == ProjectKind.World;
+            var sample = new EditorSnapshot
+            {
+                Kind = world ? ProjectKind.World : ProjectKind.Avatar,
+                Activity = new ActivitySignal(world ? ActivityKind.Lighting : ActivityKind.Material, Confidence.Certain),
+                SessionStartedUtc = UnixTime.ToMs(Clock.UtcNow) - 5_025_000, // 表示例は 01:23:45
+            };
+            return _chatbox.Preview(sample);
+        }
+
+        public bool SendChatboxNow()
+        {
+            if (_disposed) return false;
+            Settings.PollExternalChanges();
+            return UpdateChatbox(true);
         }
 
         private void TrackTime()
@@ -479,6 +543,7 @@ namespace Natu.Presence
             TrackTime(); // ここまでの時間は、変わる前の状態で数える
             Snapshot = TakeSnapshot();
             UpdateDiscord();
+            UpdateChatbox();
         }
 
         private void OnOperationEnded(ActivityKind activity, long durationMs, bool timedOut)

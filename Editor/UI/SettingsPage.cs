@@ -16,6 +16,7 @@ namespace Natu.Presence.UI
         private readonly Action<string> _notify;
         private readonly HelpBox _invalidId;
         private readonly Toggle _share;
+        private readonly Toggle _chatbox;
         private readonly Toggle _track;
 
         public SettingsPage(PresenceRuntime runtime, Localizer text, Action<string> notify) : base(runtime, text)
@@ -24,9 +25,9 @@ namespace Natu.Presence.UI
             _form = new SettingsForm(runtime.Settings, text, notify);
 
             var features = Ui.Section(contentContainer, L.Get("settings.features"));
-            _share = FeatureToggle(features, "setting.share", value => SaveFeature(value, Runtime.Settings.GetGlobal(SettingKeys.ConsentTracking) &&
-                                                                                          Runtime.Settings.GetGlobal(SettingKeys.TrackingEnabled)));
-            _track = FeatureToggle(features, "setting.track", value => SaveFeature(Runtime.Settings.MayShare, value));
+            _share = FeatureToggle(features, "setting.share", value => SaveFeature(share: value));
+            _chatbox = FeatureToggle(features, "setting.chatbox", value => SaveFeature(chatbox: value));
+            _track = FeatureToggle(features, "setting.track", value => SaveFeature(track: value));
 
             _form.ScopeSelector(contentContainer);
             var general = Ui.Section(contentContainer, L.Get("settings.general"));
@@ -67,11 +68,14 @@ namespace Natu.Presence.UI
         }
 
         /// <summary>オンにする操作を、その機能への同意として扱う。オフにすると、その場で送信や記録を止める。</summary>
-        private void SaveFeature(bool share, bool track)
+        private void SaveFeature(bool? share = null, bool? track = null, bool? chatbox = null)
         {
             try
             {
-                Runtime.Settings.SaveConsent(share, track);
+                var settings = Runtime.Settings;
+                if (chatbox.HasValue) settings.SetGlobal(SettingKeys.ConsentChatbox, chatbox.Value);
+                else settings.SaveConsent(share ?? settings.MayShare, track ??
+                    (settings.GetGlobal(SettingKeys.ConsentTracking) && settings.GetGlobal(SettingKeys.TrackingEnabled)));
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -85,6 +89,7 @@ namespace Natu.Presence.UI
             _form.Refresh();
             var settings = Runtime.Settings;
             _share.SetValueWithoutNotify(settings.MayShare);
+            _chatbox.SetValueWithoutNotify(settings.MayUseChatbox);
             _track.SetValueWithoutNotify(settings.GetGlobal(SettingKeys.ConsentTracking) && settings.GetGlobal(SettingKeys.TrackingEnabled));
             var id = settings.GetGlobal(SettingKeys.ApplicationId);
             _invalidId.Show(id != "" && !DiscordRpcClient.IsValidApplicationId(id));

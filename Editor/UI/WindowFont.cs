@@ -26,6 +26,7 @@ namespace Natu.Presence.UI
 #endif
 
         private readonly List<FontAsset> _assets = new List<FontAsset>();
+        private bool _cuteSymbols;
         private VisualElement _root;
         private IVisualElementScheduledItem _watch;
 
@@ -89,7 +90,34 @@ namespace Natu.Presence.UI
             }
             regular.fallbackFontAssetTable = new List<FontAsset> { japanese };
             regular.fontWeightTable[BoldIndex].regularTypeface = bold;
+            if (_cuteSymbols) AddCuteFonts(regular);
             return true;
+        }
+
+        /// <summary>Cute を表示するときにだけ、Unity の標準フォントにない飾り文字を補う。</summary>
+        public void EnableCuteSymbols()
+        {
+            if (_cuteSymbols) return;
+            _cuteSymbols = true;
+            if (_assets.Count > 0) AddCuteFonts(_assets[0]);
+        }
+
+        private void AddCuteFonts(FontAsset regular)
+        {
+#if UNITY_EDITOR_WIN
+            var families = new[] { "Microsoft Yi Baiti", "Nirmala UI", "Segoe UI" };
+#elif UNITY_EDITOR_OSX
+            var families = new[] { "Apple Symbols", "Noto Sans Yi", "Bangla Sangam MN", "Lao Sangam MN", "Oriya Sangam MN" };
+#else
+            var families = new[] { "Noto Sans Symbols 2", "Noto Sans Yi", "Noto Sans Bengali", "Noto Sans Lao", "Noto Sans Oriya" };
+#endif
+            var installed = new HashSet<string>(Font.GetOSInstalledFontNames());
+            foreach (var family in families)
+            {
+                if (!installed.Contains(family)) continue;
+                var symbols = Keep(FontAsset.CreateFontAsset(family, "Regular"));
+                if (symbols != null) regular.fallbackFontAssetTable.Add(symbols);
+            }
         }
 
         private static FontAsset FromEditor(string path)

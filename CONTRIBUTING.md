@@ -44,6 +44,7 @@ $env:NATUPRESENCE_DATA_DIR = "$env:TEMP\natuPresence-dev"; & "C:\Program Files\U
 | `Editor/Integrations` | VRChat SDK と外部ツールとの連携。SDK の型を使うものは別のアセンブリに置く |
 | `Editor/Privacy` | 公開してよい情報の選別と、送信する文字列の検査 |
 | `Editor/Discord` | 表示内容の作成と、Discord アプリとの通信 |
+| `Editor/Chatbox` | VRChat のチャットボックス用の文章の組み立てと OSC 送信 |
 | `Editor/Tracking` | 作業・離席・処理待ちの時間の計測 |
 | `Editor/Storage` | 制作履歴の保存、集計、書き出しと読み込み |
 | `Editor/Coordination` | 複数の Unity の間で、表示と計測を行う 1 つを決める処理 |
@@ -54,6 +55,7 @@ $env:NATUPRESENCE_DATA_DIR = "$env:TEMP\natuPresence-dev"; & "C:\Program Files\U
 
 - 同意の前に、検知・記録・通信を始めない。
 - Discord に送る文字列は、必ず `PublicContext` と `TextGuard` を通す。
+- VRChat に送る文章には、作業の種類、詳細、経過時間のうち公開できる項目だけを使う。Discord の公開設定で許可された名前や自由入力の文章も含めない。
 - 公開した版のデータベースの構造は書き換えず、`HistoryDatabase` の移行を末尾に追加する。
 - VRChat SDK や外部ツールを必須にしない。非公開の API を使わない。
 - 画面の文言は `ja.json` と `en.json` の両方に追加する。
@@ -62,7 +64,7 @@ $env:NATUPRESENCE_DATA_DIR = "$env:TEMP\natuPresence-dev"; & "C:\Program Files\U
 
 ## 変更を検証する
 
-**Window > General > Test Runner > EditMode** から `natuPresence.Editor.Tests` を実行します。テストは一時フォルダーを使い、制作履歴や設定を変更しません。Discord との通信には代わりのサーバーを使います。
+**Window > General > Test Runner > EditMode** から `natuPresence.Editor.Tests` を実行します。テストは一時フォルダーを使い、制作履歴や設定を変更しません。Discord との通信には代わりのサーバーを使います。OSC 送信のテストは同じ PC の一時ポートで受信し、VRChat には送りません。
 
 VRChat SDK との連携のテスト `natuPresence.Editor.VRChat.Tests` は、SDK を導入したプロジェクトで、**Project Settings > Player > Scripting Define Symbols** に `NATUPRESENCE_SDK_TESTS` を追加すると表示されます。
 
@@ -70,6 +72,7 @@ VRChat SDK との連携のテスト `natuPresence.Editor.VRChat.Tests` は、SDK
 | --- | --- |
 | 検知、SDK 連携 | SDK なし、Avatars、Worlds の各プロジェクトでのテスト。失敗やキャンセルの後に状態が残らないこと。 |
 | 送信内容 | 非公開の情報が、カスタムの文章やリンクを通しても送信されないこと。 |
+| VRChat のチャットボックス | 6 種類のプレビューと送信内容の一致、送信のタイミング、公開範囲と待機・離席時の停止。 |
 | 記録、複数の Unity | 2 つの Unity を開いた状態での切り替え、強制終了後の復旧。 |
 | UI | 日本語と英語、ダークとライト、幅の狭いウィンドウでの表示と操作。 |
 

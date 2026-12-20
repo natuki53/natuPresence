@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Natu.Presence.Chatbox;
 using Natu.Presence.Discord;
 using Natu.Presence.Localization;
 using Natu.Presence.Projects;
@@ -31,6 +32,7 @@ namespace Natu.Presence.UI
         private VisualElement _consent;
         private VisualElement _body;
         private Label _discordStatus;
+        private Label _chatboxStatus;
         private Label _trackingStatus;
         private DisplayLanguage _language;
         private WindowFont _font;
@@ -135,6 +137,7 @@ namespace Natu.Presence.UI
             _tabs.Clear();
             AddPage(nav, "page.dashboard", () => new DashboardPage(_runtime, _text));
             AddPage(nav, "page.presence", () => new PresenceSettingsPage(_runtime, _text, notify));
+            AddPage(nav, "page.chatbox", () => new ChatboxPage(_runtime, _text, notify, _font));
             AddPage(nav, "page.projects", () => new ProjectsPage(_runtime, _text, notify));
             AddPage(nav, "page.history", () => new HistoryPage(_runtime, _text));
             AddPage(nav, "page.settings", () => new SettingsPage(_runtime, _text, notify));
@@ -142,6 +145,7 @@ namespace Natu.Presence.UI
 
             var status = new VisualElement().Class("np-status").AddTo(root);
             _discordStatus = Ui.Text("", "np-status-item").AddTo(status);
+            _chatboxStatus = Ui.Text("", "np-status-item").AddTo(status);
             _trackingStatus = Ui.Text("", "np-status-item").AddTo(status);
             ShowBody();
         }
@@ -188,6 +192,9 @@ namespace Natu.Presence.UI
         private void UpdateStatus()
         {
             _discordStatus.text = "Discord: " + StatusText(_runtime, _text);
+            var chatbox = _runtime.ChatboxState;
+            _chatboxStatus.Show(chatbox != ChatboxStatus.Off);
+            if (chatbox != ChatboxStatus.Off) _chatboxStatus.text = "VRChat: " + _text.Get("chatbox.status." + chatbox);
             string tracking;
             if (!_runtime.Settings.HasDecidedConsent) tracking = _text.Get("tracking.notStarted");
             else if (_runtime.History.Status == HistoryStatus.Failed) tracking = _text.Get("tracking.failed");

@@ -2,6 +2,10 @@ using System;
 
 namespace Natu.Presence.Settings
 {
+    internal enum ChatboxPreset { Modern, Minimal, Elegant, Cute, Compact, Cyber }
+
+    internal enum ChatboxMode { OnChange, Periodic, Manual }
+
     internal enum PresenceMode
     {
         /// <summary>検知した作業内容を表示する。</summary>
@@ -106,6 +110,14 @@ namespace Natu.Presence.Settings
         public static readonly SettingKey<int> ConsentVersion = new SettingKey<int>("consent.version", 0);
         public static readonly SettingKey<bool> ConsentPresence = new SettingKey<bool>("consent.presence", false);
         public static readonly SettingKey<bool> ConsentTracking = new SettingKey<bool>("consent.tracking", false);
+        public static readonly SettingKey<bool> ConsentChatbox = new SettingKey<bool>("consent.chatbox", false);
+
+        // VRChat のチャットボックス。表示内容は Presence の共通設定から決める。
+        public static readonly SettingKey<ChatboxPreset> ChatboxDesign = new SettingKey<ChatboxPreset>("chatbox.preset", ChatboxPreset.Modern);
+        public static readonly SettingKey<ChatboxMode> ChatboxSending = new SettingKey<ChatboxMode>("chatbox.mode", ChatboxMode.Periodic);
+        public const int MinChatboxSeconds = 1, MaxChatboxSeconds = 30;
+        public static readonly SettingKey<int> ChatboxIntervalSeconds = new SettingKey<int>("chatbox.intervalSeconds", 5,
+            normalize: seconds => Math.Max(MinChatboxSeconds, Math.Min(MaxChatboxSeconds, seconds)));
 
         // 表示言語
         public static readonly SettingKey<DisplayLanguage> UiLanguage = new SettingKey<DisplayLanguage>("ui.language", DisplayLanguage.Auto);
