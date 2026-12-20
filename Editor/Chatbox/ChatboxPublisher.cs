@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Natu.Presence.Localization;
 using Natu.Presence.Privacy;
 using Natu.Presence.Settings;
@@ -13,7 +14,7 @@ namespace Natu.Presence.Chatbox
         private readonly SettingsStore _settings;
         private readonly IClock _clock;
         private readonly IChatboxSender _sender;
-        private (ProjectKind, ActivityKind)? _lastActivity;
+        private (ProjectKind Project, ActivityKind Activity)? _lastActivity;
         private long? _attemptedAt;
         private bool _failed;
 
@@ -27,6 +28,39 @@ namespace Natu.Presence.Chatbox
 
         public DateTime? LastSentUtc { get; private set; }
         public ChatboxPause Pause { get; }
+
+        /// <summary>同じ Unity セッション内の再読み込みに限り、送信時刻と公開済みの分類を引き継ぐ。</summary>
+        public string Save()
+        {
+            if (!_attemptedAt.HasValue) return "";
+            return Json.Serialize(new Dictionary<string, object>
+            {
+                ["attemptedAt"] = _attemptedAt.Value,
+                ["sentUtcTicks"] = LastSentUtc?.Ticks,
+                ["failed"] = _failed,
+                ["kind"] = (int?)_lastActivity?.Project,
+                ["activity"] = (int?)_lastActivity?.Activity,
+            });
+        }
+
+        public void Restore(string saved)
+        {
+            if (string.IsNullOrEmpty(saved)) return;
+            Dictionary<string, object> state;
+            try { state = Json.ParseObject(saved); }
+            catch (JsonFormatException) { return; }
+
+            // 失敗した試行にも間隔を適用する。時計が戻った場合は送信を止め続けない。
+            if (!(state.GetLong("attemptedAt") is long attempt) || attempt < 0 || attempt > _clock.Stamp) return;
+            _attemptedAt = attempt;
+            _failed = state.TryGetValue("failed", out var failed) && failed is true;
+            if (state.GetLong("sentUtcTicks") is long ticks && ticks >= 0 && ticks <= DateTime.MaxValue.Ticks)
+                LastSentUtc = new DateTime(ticks, DateTimeKind.Utc);
+            if (state.GetLong("kind") is long kind && state.GetLong("activity") is long activity &&
+                kind >= 0 && kind <= int.MaxValue && Enum.IsDefined(typeof(ProjectKind), (int)kind) &&
+                activity >= 0 && activity <= int.MaxValue && Enum.IsDefined(typeof(ActivityKind), (int)activity))
+                _lastActivity = ((ProjectKind)kind, (ActivityKind)activity);
+        }
 
         public ChatboxStatus Status(in EditorSnapshot snapshot, bool owned)
         {
@@ -71,7 +105,10 @@ namespace Natu.Presence.Chatbox
             var status = Status(snapshot, owned);
             if (!CanSend(status))
             {
-                Stop();
+                // 再読み込み直後の準備中は、直前の送信と同じ作業を再送しないようにする。
+                var loading = status == ChatboxStatus.Starting || (status == ChatboxStatus.Idle &&
+                    (snapshot.Activity.Kind == ActivityKind.None || snapshot.Activity.Kind == ActivityKind.ProjectLoading));
+                if (!loading) Stop();
                 return false;
             }
 

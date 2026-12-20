@@ -23,6 +23,8 @@ namespace Natu.Presence.Chatbox
 #endif
         }
 
+        public bool Supported => _read != null;
+
         public void SetActive(bool enabled)
         {
             if (_read == null) return;

@@ -92,7 +92,7 @@
   "chatbox.status.OtherProject": "別のプロジェクトを操作中",
   "chatbox.status.Idle": "作業開始待ち",
   "chatbox.status.Typing": "チャット入力中",
-  "chatbox.status.Grace": "チャット送信後の待機中",
+  "chatbox.status.Grace": "自動送信の再開待ち",
   "chatbox.status.Ready": "自動送信オン",
   "chatbox.status.Manual": "手動のみ",
   "chatbox.status.Failed": "OSC 送信失敗",

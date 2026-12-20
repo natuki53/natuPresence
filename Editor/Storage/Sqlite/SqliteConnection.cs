@@ -25,10 +25,11 @@ namespace Natu.Presence.Storage
 
         public static int LibraryVersion => SqliteNative.sqlite3_libversion_number();
 
-        public static SqliteConnection Open(string path, int busyTimeoutMs = 5000)
+        public static SqliteConnection Open(string path, int busyTimeoutMs = 5000, bool readOnly = false)
         {
+            var access = readOnly ? SqliteNative.OpenReadOnly : SqliteNative.OpenReadWrite | SqliteNative.OpenCreate;
             var code = SqliteNative.sqlite3_open_v2(ToUtf8(path), out var db,
-                SqliteNative.OpenReadWrite | SqliteNative.OpenCreate | SqliteNative.OpenFullMutex, IntPtr.Zero);
+                access | SqliteNative.OpenFullMutex, IntPtr.Zero);
             var connection = new SqliteConnection(db);
             if (code != SqliteNative.Ok)
             {

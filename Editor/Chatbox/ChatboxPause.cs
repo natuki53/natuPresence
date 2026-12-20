@@ -30,6 +30,19 @@ namespace Natu.Presence.Chatbox
             }
         }
 
+        // 待機中はキーを確認しない。作業に戻った時点から、直前に送られたかもしれないチャットを保護する。
+        public void ResumeFromIdle()
+        {
+            lock (_gate)
+            {
+                _down = ChatboxKeys.None;
+                var now = _clock.Stamp;
+                if (_typing && _until > now + MessageDurationMs) return;
+                _typing = false;
+                _until = now + MessageDurationMs;
+            }
+        }
+
         public void Update(ChatboxKeys keys)
         {
             lock (_gate)

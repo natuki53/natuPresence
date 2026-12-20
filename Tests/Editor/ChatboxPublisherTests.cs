@@ -208,6 +208,20 @@ namespace Natu.Presence.Tests
         }
 
         [Test]
+        public void ReturningFromIdleProtectsTheFullGracePeriodEvenIfTypingIsAboutToExpire()
+        {
+            Enable();
+            Press(ChatboxKeys.Y);
+            Clock.Advance(119_000);
+            _publisher.Pause.ResumeFromIdle();
+            Clock.Advance(9_999);
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.False);
+            Assert.That(_publisher.Send(_snapshot, true, true), Is.True, "明示的な手動送信は許可する");
+            Clock.Advance(1);
+            Assert.That(_publisher.Status(_snapshot, true), Is.EqualTo(ChatboxStatus.Ready));
+        }
+
+        [Test]
         public void TypingExpiresAfterTwoMinutesWithoutSubmission()
         {
             Enable();
@@ -356,6 +370,89 @@ namespace Natu.Presence.Tests
             Clock.Advance(1);
             Assert.That(_publisher.Send(_snapshot, true, false), Is.True);
             Assert.That(_sender.Messages[2], Does.EndWith("00:00:32"));
+        }
+
+        [Test]
+        public void ReloadKeepsRemainingPeriodicIntervalAndLastSuccessfulTime()
+        {
+            Enable();
+            _settings.SetChatboxInterval(30);
+            var sentAt = Clock.UtcNow;
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.True);
+            Clock.Advance(2_000);
+            var saved = _publisher.Save();
+            Clock.Advance(5_000);
+            Clock.ShiftWallClock(60_000);
+            _publisher = new ChatboxPublisher(_settings, Clock, _sender);
+            _publisher.Restore(saved);
+            Assert.That(_publisher.LastSentUtc, Is.EqualTo(sentAt));
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.False);
+            Clock.Advance(22_999);
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.False);
+            Clock.Advance(1);
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.True);
+            Assert.That(_sender.Messages, Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public void ReloadKeepsOnlyPublishedClassificationThroughProjectLoading()
+        {
+            Enable(ChatboxMode.OnChange);
+            _snapshot.ProjectName = "Secret";
+            _settings.SetGlobal(SettingKeys.ShowActivity, false);
+            Change(ActivityKind.Compiling);
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.True);
+            var saved = _publisher.Save();
+            foreach (var value in Json.ParseObject(saved).Values)
+                Assert.That(value is long || value is bool, Is.True, "本文やプロジェクト名を引き継がない");
+
+            var settings = new SettingsStore(Data);
+            _publisher = new ChatboxPublisher(settings, Clock, _sender);
+            _publisher.Restore(saved);
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.False);
+            settings.OpenProject(NewId());
+            Change(ActivityKind.ProjectLoading);
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.False);
+            Clock.Advance(10_000);
+            Change(ActivityKind.Material);
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.False, "非公開の作業の違いで再送しない");
+            settings.SetGlobal(SettingKeys.ShowActivity, true);
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.True);
+            Assert.That(_sender.Messages, Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public void ReloadKeepsOnChangeRetryForFailedAttemptAtSameActivity()
+        {
+            Enable(ChatboxMode.OnChange);
+            var sentAt = Clock.UtcNow;
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.True);
+            Clock.Advance(10_000);
+            _sender.Fail = true;
+            Assert.That(_publisher.Send(_snapshot, true, true), Is.False);
+            var saved = _publisher.Save();
+            _publisher = new ChatboxPublisher(_settings, Clock, _sender);
+            _publisher.Restore(saved);
+            _sender.Fail = false;
+            Clock.Advance(4_999);
+            Assert.That(_publisher.Status(_snapshot, true), Is.EqualTo(ChatboxStatus.Failed));
+            Assert.That(_publisher.LastSentUtc, Is.EqualTo(sentAt));
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.False);
+            Clock.Advance(1);
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.True);
+            Assert.That(_publisher.LastSentUtc, Is.EqualTo(Clock.UtcNow));
+            Assert.That(_sender.Messages, Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public void MissingOrInvalidReloadDataDoesNotBlockFirstSend()
+        {
+            Enable();
+            Assert.That(_publisher.Save(), Is.Empty);
+            _publisher.Restore("");
+            _publisher.Restore("{");
+            _publisher.Restore("{\"attemptedAt\":9223372036854775807}");
+            Assert.That(_publisher.Send(_snapshot, true, false), Is.True);
         }
 
         [Test]

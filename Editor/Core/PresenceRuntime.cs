@@ -43,6 +43,8 @@ namespace Natu.Presence
 
         private bool _active;
         private bool _disposed;
+        private bool _chatboxOwned;
+        private bool _chatboxWasIdle;
         private long _nextTick;
         private long _nextSettingsPoll;
         private ProjectKind _sceneKind = ProjectKind.Mixed;
@@ -115,7 +117,7 @@ namespace Natu.Presence
         public string DiscordError => _discord?.LastError;
         public DateTime? LastSentUtc => _discord?.LastSentUtc;
         public DateTime? LastChatboxSentUtc => _chatbox.LastSentUtc;
-        public ChatboxStatus ChatboxState => _chatbox.Status(Snapshot, _coordinator?.Owned == true);
+        public ChatboxStatus ChatboxState => _chatbox.Status(Snapshot, _chatboxOwned && _coordinator?.Owned == true);
         public long UnsavedWorkMs => _tracker?.UnsavedWorkMs ?? 0;
 
         /// <summary>プロジェクトの識別結果や候補が変わったときに通知する。</summary>
@@ -125,8 +127,15 @@ namespace Natu.Presence
 
         public void Start()
         {
-            if (!_isEditorStartup && long.TryParse(SessionState.GetString(StatePrefix + "chatPauseUntil", ""), out var until))
-                _chatbox.Pause.Restore(SessionState.GetBool(StatePrefix + "chatTyping", false), until);
+            if (!_isEditorStartup && Settings.MayUseChatbox)
+            {
+                _chatbox.Restore(SessionState.GetString(StatePrefix + "chatDelivery", ""));
+                _chatboxWasIdle = SessionState.GetBool(StatePrefix + "chatWasIdle", false);
+                if (long.TryParse(SessionState.GetString(StatePrefix + "chatPauseUntil", ""), out var until))
+                    _chatbox.Pause.Restore(SessionState.GetBool(StatePrefix + "chatTyping", false), until);
+            }
+            SessionState.EraseString(StatePrefix + "chatDelivery");
+            SessionState.EraseBool(StatePrefix + "chatWasIdle");
             SessionState.EraseString(StatePrefix + "chatPauseUntil");
             SessionState.EraseBool(StatePrefix + "chatTyping");
             if (_connector is DiscordConnector)
@@ -158,6 +167,8 @@ namespace Natu.Presence
             _chatboxKeys.Dispose();
             if (reloading && Settings.MayUseChatbox)
             {
+                SessionState.SetString(StatePrefix + "chatDelivery", _chatbox.Save());
+                SessionState.SetBool(StatePrefix + "chatWasIdle", _chatboxWasIdle);
                 var pause = _chatbox.Pause.Save();
                 if (pause.Until > Clock.Stamp)
                 {
@@ -206,7 +217,7 @@ namespace Natu.Presence
             if (Project == null) return;
             UpdateTracker();
             UpdateDiscord();
-            UpdateChatboxKeys();
+            UpdateChatboxAccess();
         }
 
         private void Activate()
@@ -389,20 +400,45 @@ namespace Natu.Presence
             UpdateChatbox(tickStarted: now);
         }
 
-        private void UpdateChatboxKeys()
+        private void UpdateChatboxAccess(bool manual = false)
         {
-            var automatic = Settings.MayUseChatbox && Settings.HasProject &&
-                            Settings.Get(SettingKeys.Privacy) != PrivacyMode.Stopped &&
-                            Settings.Get(SettingKeys.ChatboxSending) != ChatboxMode.Manual;
-            _chatboxKeys.SetActive(automatic && _coordinator.Owned && ChatboxPublisher.CanSend(ChatboxState));
-            if (!automatic) _chatbox.Pause.Restore(false, 0);
+            var allowed = Settings.MayUseChatbox && Settings.HasProject &&
+                          Settings.Get(SettingKeys.Privacy) != PrivacyMode.Stopped;
+            var automatic = allowed && Settings.Get(SettingKeys.ChatboxSending) != ChatboxMode.Manual;
+            // 待機中や手動モードの定期更新では台帳を読まない。送信候補とキー監視には最新の権利を使う。
+            var eligible = allowed && ChatboxPublisher.CanSend(_chatbox.Status(Snapshot, true));
+            _chatboxOwned = eligible && (automatic || manual) ? _coordinator.CanSendChatbox() : _coordinator.Owned;
+            if (!_chatboxKeys.Supported) return;
+            if (!automatic)
+            {
+                _chatboxKeys.SetActive(false);
+                _chatboxWasIdle = false;
+                _chatbox.Pause.Restore(false, 0);
+                return;
+            }
+
+            var activity = Snapshot.Activity.Kind;
+            var watch = eligible && _chatboxOwned;
+            if (activity == ActivityKind.Waiting || activity == ActivityKind.Away)
+                _chatboxWasIdle = true;
+            else if (watch && _chatboxWasIdle)
+            {
+                _chatbox.Pause.ResumeFromIdle();
+                _chatboxWasIdle = false;
+            }
+            _chatboxKeys.SetActive(watch);
         }
 
         private bool UpdateChatbox(bool manual = false, long? tickStarted = null)
         {
             if (_disposed || Project == null) return false;
-            UpdateChatboxKeys();
-            return _chatbox.Send(Snapshot, _coordinator.Owned, manual, tickStarted);
+            // 別の Unity での公開停止を、定期確認の前やビルド終了時の送信にも反映する。
+            if ((manual || Settings.MayUseChatbox) && Settings.PollExternalChanges())
+                Snapshot = TakeSnapshot();
+            // 再読み込み直後の判定待ちで、引き継いだ重複抑止の情報を消さない。
+            if (!_coordinator.HasDecision) return false;
+            UpdateChatboxAccess(manual);
+            return _chatbox.Send(Snapshot, _chatboxOwned && _coordinator.Owned, manual, tickStarted);
         }
 
         public string ComposeChatboxPreview()
@@ -419,12 +455,7 @@ namespace Natu.Presence
             return _chatbox.Preview(sample);
         }
 
-        public bool SendChatboxNow()
-        {
-            if (_disposed) return false;
-            Settings.PollExternalChanges();
-            return UpdateChatbox(true);
-        }
+        public bool SendChatboxNow() => UpdateChatbox(true);
 
         private void TrackTime()
         {

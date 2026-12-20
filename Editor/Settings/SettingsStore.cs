@@ -180,11 +180,12 @@ namespace Natu.Presence.Settings
 
         public bool MayTrack => HasDecidedConsent && GetGlobal(SettingKeys.ConsentTracking) && Get(SettingKeys.TrackingEnabled);
 
-        public void PollExternalChanges()
+        public bool PollExternalChanges()
         {
             var changed = _global.ReloadIfChanged();
             if (_project != null) changed |= _project.ReloadIfChanged();
             if (changed) Changed?.Invoke();
+            return changed;
         }
 
         private void Update(SettingsFile file, Action<Dictionary<string, object>> change)

@@ -35,9 +35,9 @@ Unity のスクリプト再読み込み中も表示を保つため、接続を�
 
 VRChat にはプロジェクト、アバター、ワールド、シーン、オブジェクトの名前、自由入力の文章、リンク、ビルドターゲット、Unity と VRChat SDK のバージョンを送りません。
 
-Windows ではチャットの上書きを減らすため、自動送信がオンで送信条件を満たす Unity だけが、前面のウィンドウの実行ファイル名を PC 内で照合します。VRChat が前面にあるときだけ Y・Enter・Esc の押下状態を確認します。Y で自動送信を一時停止し、Enter の 10 秒後に再開します。入力中に Esc で取り消すと、すぐに再開できます。入力中の一時停止は最長 120 秒です。「手動のみ」や「表示しない」のときはこの判定を行いません。
+Windows ではチャットの上書きを減らすため、自動送信がオンで送信条件を満たす Unity だけが、前面のウィンドウの実行ファイル名を PC 内で照合します。VRChat が前面にあるときだけ Y・Enter・Esc の押下状態を確認します。Y で自動送信を一時停止し、Enter の 10 秒後に再開します。入力中に Esc で取り消すと、すぐに再開できます。入力中の一時停止は最長 120 秒です。「手動のみ」や「表示しない」のとき、待機中や離席中はこの判定を行いません。
 
-VRChat で入力した本文、キーの履歴、ほかのアプリの名前は保存も送信もしません。Unity がスクリプトを再読み込みするときは、チャットによる一時停止の状態と期限だけを Unity のセッション内で一時的に引き継ぎます。
+VRChat で入力した本文、キーの履歴、ほかのアプリの名前は保存も送信もしません。Unity がスクリプトを再読み込みするときは、一時停止の状態と期限に加え、重複送信を防ぐために送信時刻と作業の分類をセッション内で一時的に引き継ぎます。表示文やプロジェクト名などの固有名は引き継ぎません。
 
 Discord への表示をオフまたは一時停止にしても VRChat への送信は続きます。「VRChat に表示する」をオフにすると新たな送信を止め、直前の表示は VRChat の設定に従って消えます。
 
@@ -114,9 +114,9 @@ Discord and VRChat share the language, display mode, activity, elapsed time and 
 
 VRChat messages exclude project, avatar, world, scene and object names, custom text, links, the build target and Unity and VRChat SDK versions.
 
-On Windows, only the Unity editor eligible to send automatic messages checks the executable name of the foreground window locally. It checks whether Y, Enter or Esc is down only when VRChat is in the foreground. Y pauses automatic messages for up to 120 seconds while you type. Enter starts a 10-second wait before automatic messages resume. Esc cancels typing and resumes updates immediately. These checks are off in manual-only mode or when privacy is set to show nothing.
+On Windows, only the Unity editor eligible to send automatic messages checks the executable name of the foreground window locally. It checks whether Y, Enter or Esc is down only when VRChat is in the foreground. Y pauses automatic messages for up to 120 seconds while you type. Enter starts a 10-second wait before automatic messages resume. Esc cancels typing and resumes updates immediately. These checks are off while Unity is idle or you are away, in manual-only mode or when privacy is set to show nothing.
 
-natuPresence never stores or sends the text you type in VRChat, keystroke history or the names of other apps. When Unity reloads scripts, this feature temporarily keeps only the pause state and its expiration time in the Unity session.
+natuPresence never stores or sends the text you type in VRChat, keystroke history or the names of other apps. When Unity reloads scripts, this feature temporarily retains the pause state and its expiration time in the Unity session. It also retains the send time and activity category to prevent duplicate messages. This handoff excludes message text and names such as project and avatar names.
 
 Turning off or pausing Discord sharing leaves VRChat sharing active. Turning off VRChat sharing stops new messages. The last one disappears according to the chatbox settings in VRChat.
 

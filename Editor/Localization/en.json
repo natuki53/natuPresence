@@ -92,7 +92,7 @@
   "chatbox.status.OtherProject": "Another project is active",
   "chatbox.status.Idle": "Waiting for activity",
   "chatbox.status.Typing": "Typing in chat",
-  "chatbox.status.Grace": "Waiting after chat",
+  "chatbox.status.Grace": "Waiting to resume updates",
   "chatbox.status.Ready": "Automatic sending on",
   "chatbox.status.Manual": "Manual only",
   "chatbox.status.Failed": "OSC send failed",
