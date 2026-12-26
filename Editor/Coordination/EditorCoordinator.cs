@@ -37,6 +37,11 @@ namespace Natu.Presence.Coordination
         private readonly EditorInstance _me;
         private readonly Thread _thread;
         private LeaseBoard _board;
+        private volatile Func<LeaseBoard> _openReader;
+        // 以下の読み取り専用接続はメインスレッドだけで管理する。
+        private Func<LeaseBoard> _readerSource;
+        private LeaseBoard _chatboxReader;
+        private long _retryReadAt;
         private long _lastInteraction;
         private long _epoch = -1;
         private long _confirmedUntil;
@@ -77,12 +82,48 @@ namespace Natu.Presence.Coordination
 
         public bool TryTakeReport(out OwnershipReport report) => _reports.TryDequeue(out report);
 
+        /// <summary>送信直前にメインスレッドから呼ぶ。次の調停を待たずに他の Unity への移譲を検出する。</summary>
+        public bool CanSendChatbox()
+        {
+            var open = _openReader;
+            if (open != _readerSource)
+            {
+                // 台帳の復旧後は、古いファイルへの接続を再利用しない。
+                _chatboxReader?.Dispose();
+                _chatboxReader = null;
+                _readerSource = open;
+                _retryReadAt = 0;
+            }
+            var now = _clock.Stamp;
+            if (_stopping || !_owned || open == null || now < _retryReadAt) return false;
+            try
+            {
+                if (_chatboxReader == null) _chatboxReader = open();
+                return _chatboxReader.IsHolder(_me.Id, now) && _openReader == open && _owned;
+            }
+            catch (SqliteException e) when (e.IsBusy && _chatboxReader != null)
+            {
+                // ロックを待たず、次の送信時に同じ接続で再確認する。
+                return false;
+            }
+            catch (Exception e) when (e is SqliteException || e is IOException || e is UnauthorizedAccessException ||
+                                      e is DllNotFoundException || e is EntryPointNotFoundException)
+            {
+                _chatboxReader?.Dispose();
+                _chatboxReader = null;
+                _retryReadAt = now + SharedIntervalMs;
+                return false;
+            }
+        }
+
         /// <param name="leave">エディターの終了時は true。Domain Reload では権利と登録を残す。</param>
         public void Stop(bool leave)
         {
             if (_stopping) return;
             _leaveOnStop = leave;
             _stopping = true;
+            _chatboxReader?.Dispose();
+            _chatboxReader = null;
             _wake.Set();
             if (_thread.IsAlive) _thread.Join(3000);
         }
@@ -116,6 +157,7 @@ namespace Natu.Presence.Coordination
             }
             finally
             {
+                _openReader = null;
                 _board?.Dispose();
                 _board = null;
             }
@@ -157,6 +199,8 @@ namespace Natu.Presence.Coordination
 
         private void PublishAlone(long now)
         {
+            // Discord と記録は従来通り継続するが、台帳で確認できない間はチャットを送信しない。
+            _openReader = null;
             _instances = 1;
             _owned = true;
             _hasDecision = true;
@@ -181,6 +225,7 @@ namespace Natu.Presence.Coordination
                 _confirmedUntil = now;
             }
             _hadOwnership = claim.Owned;
+            _openReader = _board.OpenReader;
             _owned = claim.Owned;
             _hasDecision = true;
             _reports.Enqueue(report);

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Natu.Presence.Chatbox;
 using Natu.Presence.Discord;
 using Natu.Presence.Integrations;
 using Natu.Presence.Localization;
@@ -56,6 +57,8 @@ namespace Natu.Presence.Tests
             All<ToolSupport>("tool.");
             All<PresenceMode>("setting.mode.");
             All<IconStyle>("setting.iconStyle.");
+            All<ChatboxPreset>("chatbox.preset.");
+            All<ChatboxStatus>("chatbox.status.");
             All<PrivacyMode>("setting.privacy.");
             All<WorkMode>("setting.workMode.");
             All<DisplayLanguage>("setting.language.");

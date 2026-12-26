@@ -141,6 +141,12 @@
 .np-document-item { margin-left: 15px; }
 
 /* プレビュー */
+.np-chatbox-columns { flex-direction: row; flex-wrap: wrap; align-items: flex-start; flex-shrink: 0; }
+.np-chatbox-columns > .np-section { flex-basis: 400px; flex-grow: 1; flex-shrink: 1; min-width: 0; }
+.np-chatbox-preview {
+    white-space: normal; -unity-text-align: middle-center; font-size: 14px; min-height: 108px;
+    padding: 8px; margin-top: 6px; margin-bottom: 6px; flex-shrink: 0;
+}
 .np-preview-card { flex-direction: row; }
 .np-preview-icon { width: 64px; height: 64px; flex-shrink: 0; margin-right: 12px; }
 .np-preview-large { width: 60px; height: 60px; border-radius: 6px; }

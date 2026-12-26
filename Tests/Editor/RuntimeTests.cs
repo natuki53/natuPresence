@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using Natu.Presence.Chatbox;
+using Natu.Presence.Coordination;
 using Natu.Presence.Discord;
 using Natu.Presence.Projects;
 using Natu.Presence.Settings;
@@ -20,6 +22,7 @@ namespace Natu.Presence.Tests
         private static readonly string[] StateKeys = { "instance", "startedUtc", "tracker", "lastInteraction", "activeBuildTarget" };
 
         private FakeDiscord _discord;
+        private FakeChatbox _chatbox;
         private PresenceRuntime _runtime;
         private PresenceRuntime _previous;
         private string _projectRoot;
@@ -29,6 +32,7 @@ namespace Natu.Presence.Tests
         {
             ClearState();
             _discord = new FakeDiscord();
+            _chatbox = new FakeChatbox();
             _projectRoot = Path.Combine(Folder, "TestProject");
             Directory.CreateDirectory(_projectRoot);
             _previous = PresenceRuntime.Current;
@@ -46,11 +50,16 @@ namespace Natu.Presence.Tests
         {
             foreach (var key in StateKeys) SessionState.EraseString(Product.Name + "." + key);
             SessionState.EraseBool(Product.Name + ".manualConnect");
+            SessionState.EraseString(Product.Name + ".chatPauseUntil");
+            SessionState.EraseBool(Product.Name + ".chatTyping");
+            SessionState.EraseString(Product.Name + ".chatDelivery");
+            SessionState.EraseBool(Product.Name + ".chatWasIdle");
         }
 
-        private PresenceRuntime Launch(IRpcConnector connector = null)
+        private PresenceRuntime Launch(IRpcConnector connector = null, Func<ChatboxKeys> readKeys = null)
         {
-            _runtime = new PresenceRuntime(Data, Clock, connector ?? _discord, _projectRoot);
+            _runtime = new PresenceRuntime(Data, Clock, connector ?? _discord, _projectRoot, _chatbox,
+                readKeys ?? (() => ChatboxKeys.Outside));
             _runtime.Start();
             return _runtime;
         }
@@ -98,6 +107,280 @@ namespace Natu.Presence.Tests
             Assert.That(_runtime.IsActive, Is.False);
             Assert.That(File.Exists(Data.HistoryFile), Is.False);
             Assert.That(_discord.Attempts, Is.Zero);
+        }
+
+        [Test]
+        public void ChatboxOnlyUsesTheSelectedPresetAndRespectsManualMode()
+        {
+            Launch();
+            _runtime.Settings.SetGlobal(SettingKeys.ChatboxSending, ChatboxMode.Manual);
+            ConsentView.Save(_runtime, false, false, Assert.Fail, chatbox: true);
+            Pump(() => _runtime.ChatboxState == ChatboxStatus.Manual, "manual chatbox ready");
+            _runtime.Operations.Begin(ActivityKind.Building, Clock.Stamp, null, 60_000);
+            _runtime.Settings.SetGlobal(SettingKeys.PresenceLanguage, DisplayLanguage.Japanese);
+            Work(12);
+            Assert.That(_chatbox.Messages, Is.Empty);
+            Assert.That(_runtime.ComposeChatboxPreview(), Does.StartWith("────  UNITY").And.Contain("ビルド中"));
+            _runtime.Settings.SetGlobal(SettingKeys.ChatboxDesign, ChatboxPreset.Cyber);
+            Assert.That(_runtime.SendChatboxNow(), Is.True);
+            Assert.That(_chatbox.Messages.Single(), Is.EqualTo(_runtime.ComposeChatboxPreview()).And.StartWith("[ UNITY : 作業中 ]"));
+            Assert.That(_runtime.LastChatboxSentUtc, Is.EqualTo(Clock.UtcNow));
+            var saved = new SettingsStore(Data);
+            Assert.That(saved.Get(SettingKeys.ChatboxDesign), Is.EqualTo(ChatboxPreset.Cyber));
+            saved.SetGlobal(SettingKeys.ConsentChatbox, false);
+            Assert.That(_runtime.SendChatboxNow(), Is.False);
+            Assert.That(_chatbox.Messages.Count, Is.EqualTo(1));
+            Assert.That(_discord.Attempts, Is.Zero);
+            Assert.That(_runtime.IsTracking, Is.False);
+        }
+
+        private void StartAutomaticChatbox(Func<ChatboxKeys> readKeys = null)
+        {
+            Launch(readKeys: readKeys);
+            _runtime.Settings.SetChatboxInterval(1);
+            _runtime.Settings.SaveConsent(false, false, chatbox: true);
+            Pump(() => _chatbox.Messages.Count > 0, "first automatic message");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ExternalChatboxOptOutStopsTheNextSendEvenWhenBuildEndsBeforeTick(bool duringBuild)
+        {
+            StartAutomaticChatbox();
+            Clock.Advance(6_000);
+            _runtime.Update(); // 次の設定の定期確認まで 5 秒
+            if (duringBuild) _runtime.Operations.Begin(ActivityKind.Building, Clock.Stamp, null, 60_000);
+            var sent = _chatbox.Messages.Count;
+            new SettingsStore(Data).SetGlobal(SettingKeys.ConsentChatbox, false);
+            if (duringBuild)
+            {
+                Clock.Advance(12_000);
+                _runtime.Operations.End(ActivityKind.Building, Clock.Stamp);
+            }
+            else Work(4);
+            Assert.That(_runtime.ChatboxState, Is.EqualTo(ChatboxStatus.Off));
+            Assert.That(_chatbox.Messages.Count, Is.EqualTo(sent));
+        }
+
+        [Test]
+        public void OtherEditorCanRestrictAutomaticSharingBeforeTheNextSettingsPoll()
+        {
+            StartAutomaticChatbox();
+            var sent = _chatbox.Messages.Count;
+            var other = new SettingsStore(Data);
+            other.SetGlobal(SettingKeys.ChatboxSending, ChatboxMode.Manual);
+            Work(1);
+            Assert.That(_runtime.ChatboxState, Is.EqualTo(ChatboxStatus.Manual));
+            other.SetGlobal(SettingKeys.Privacy, PrivacyMode.Stopped);
+            other.SetChatboxInterval(1);
+            Work(1);
+            Assert.That(_runtime.ChatboxState, Is.EqualTo(ChatboxStatus.Private));
+            Assert.That(_runtime.SendChatboxNow(), Is.False);
+            Assert.That(_chatbox.Messages.Count, Is.EqualTo(sent));
+        }
+
+        [Test]
+        public void ChatboxChecksForHandoffBeforeBothAutomaticAndManualDelivery()
+        {
+            StartAutomaticChatbox();
+            var sent = _chatbox.Messages.Count;
+            using (var other = LeaseBoard.Open(Data))
+            {
+                Clock.Advance(1000);
+                Assert.That(other.Claim("other", Clock.Stamp, Clock.Stamp).Owned, Is.True);
+                _runtime.Update();
+                Assert.That(_runtime.ChatboxState, Is.EqualTo(ChatboxStatus.OtherProject));
+                Assert.That(_runtime.SendChatboxNow(), Is.False);
+                Assert.That(other.IsHolder("other", Clock.Stamp), Is.True);
+                Assert.That(_chatbox.Messages.Count, Is.EqualTo(sent));
+            }
+        }
+
+        [TestCase(182_000, ActivityKind.Waiting)]
+        [TestCase(302_000, ActivityKind.Away)]
+        public void ReturningFromIdleProtectsChatForTenSecondsWithoutMonitoringWhileIdle(int idleMs, ActivityKind kind)
+        {
+            var reads = 0;
+            StartAutomaticChatbox(() => { Interlocked.Increment(ref reads); return ChatboxKeys.None; });
+            Wait.Until(() => Volatile.Read(ref reads) > 0, "watching");
+            var sent = _chatbox.Messages.Count;
+            Clock.Advance(idleMs);
+            // テスト用の時計だけを数分進めたので、通常は別スレッドで更新される権利をここで更新する。
+            using (var board = LeaseBoard.Open(Data))
+                Assert.That(board.Claim(SessionState.GetString(Product.Name + ".instance", ""), Clock.Stamp, Clock.Stamp).Owned, Is.True);
+            _runtime.Update();
+            Assert.That(_runtime.Snapshot.Activity.Kind, Is.EqualTo(kind));
+            Assert.That(_runtime.ChatboxState, Is.EqualTo(ChatboxStatus.Idle));
+            var before = Volatile.Read(ref reads);
+            Thread.Sleep(80);
+            Assert.That(Volatile.Read(ref reads), Is.EqualTo(before));
+            Work(1);
+            Assert.That(_runtime.ChatboxState, Is.EqualTo(ChatboxStatus.Grace));
+            Work(9);
+            Assert.That(_chatbox.Messages.Count, Is.EqualTo(sent));
+            Work(1);
+            Assert.That(_chatbox.Messages.Count, Is.EqualTo(sent + 1));
+        }
+
+        [TestCase(ChatboxMode.Periodic)]
+        [TestCase(ChatboxMode.OnChange)]
+        public void DomainReloadKeepsChatboxIntervalAndLastPublishedActivity(ChatboxMode mode)
+        {
+            Launch();
+            _runtime.Settings.SetChatboxInterval(30);
+            _runtime.Settings.SetGlobal(SettingKeys.ChatboxSending, mode);
+            _runtime.Settings.SetGlobal(SettingKeys.ShowActivity, false);
+            _runtime.Settings.SaveConsent(false, false, chatbox: true);
+            Pump(() => _chatbox.Messages.Count > 0, "before reload");
+            var sent = _runtime.LastChatboxSentUtc;
+            _runtime.Shutdown(true);
+            Launch();
+            Wait.Until(() =>
+            {
+                _runtime.Update();
+                return _runtime.Project != null && _runtime.IsActiveProject;
+            }, "active after reload");
+            Work(6);
+            Assert.That(_runtime.ChatboxState, Is.EqualTo(ChatboxStatus.Ready));
+            Assert.That(_runtime.LastChatboxSentUtc, Is.EqualTo(sent));
+            Assert.That(_chatbox.Messages.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ChatboxProtectsManualMessagesThroughBuildsAndDomainReload()
+        {
+            var keys = 0;
+            ChatboxKeys Read() => (ChatboxKeys)Volatile.Read(ref keys);
+            StartAutomaticChatbox(Read);
+            var sent = _chatbox.Messages.Count;
+            Volatile.Write(ref keys, (int)ChatboxKeys.Y);
+            Wait.Until(() => _runtime.ChatboxState == ChatboxStatus.Typing, "pause while typing");
+            _runtime.Operations.Begin(ActivityKind.Building, Clock.Stamp, null, 60_000);
+            Work(4);
+            _runtime.Operations.End(ActivityKind.Building, Clock.Stamp);
+            Assert.That(_chatbox.Messages.Count, Is.EqualTo(sent));
+            Volatile.Write(ref keys, (int)ChatboxKeys.Enter);
+            Wait.Until(() => _runtime.ChatboxState == ChatboxStatus.Grace, "wait after sending");
+            Volatile.Write(ref keys, 0);
+            _runtime.Shutdown(true);
+            Launch(readKeys: Read);
+            Work(9);
+            Assert.That(_chatbox.Messages.Count, Is.EqualTo(sent), "スクリプトの再読み込みで猶予を取り消さない");
+            Pump(() => _chatbox.Messages.Count > sent, "resumes after grace");
+        }
+
+        [Test]
+        public void ChatKeysAreCheckedOnlyWhileAutomaticSharingIsAllowed()
+        {
+            var reads = 0;
+            Launch(readKeys: () =>
+            {
+                Interlocked.Increment(ref reads);
+                return ChatboxKeys.None;
+            });
+            Consent(false, true);
+            Work(6);
+            _runtime.Settings.SetGlobal(SettingKeys.ChatboxSending, ChatboxMode.Manual);
+            _runtime.Settings.SetGlobal(SettingKeys.ConsentChatbox, true);
+            Work(10);
+            Assert.That(Volatile.Read(ref reads), Is.Zero);
+            _runtime.Settings.SetChatboxInterval(1);
+            Wait.Until(() => Volatile.Read(ref reads) > 0, "monitor starts");
+            _runtime.Settings.SetProject(SettingKeys.Privacy, PrivacyMode.Stopped);
+            var paused = Volatile.Read(ref reads);
+            Work(10);
+            Assert.That(Volatile.Read(ref reads), Is.EqualTo(paused));
+            _runtime.Settings.ClearProject(SettingKeys.Privacy);
+            Wait.Until(() => Volatile.Read(ref reads) > paused, "monitor restarts");
+            _runtime.Settings.SetGlobal(SettingKeys.ConsentChatbox, false);
+            var stopped = Volatile.Read(ref reads);
+            Work(10);
+            Assert.That(Volatile.Read(ref reads), Is.EqualTo(stopped));
+        }
+
+        [Test]
+        public void ChatboxOptInIsIndependentAndNeverSendsOnShutdown()
+        {
+            Launch();
+            Consent(false, true);
+            Work(10);
+            Assert.That(_chatbox.Messages, Is.Empty);
+            _runtime.Settings.SetGlobal(SettingKeys.ConsentChatbox, true);
+            _runtime.Settings.SetGlobal(SettingKeys.PresencePaused, true);
+            Pump(() => _chatbox.Messages.Count > 0, "first chatbox message");
+            _runtime.Settings.SaveConsent(false, true);
+            Assert.That(_runtime.Settings.MayUseChatbox, Is.True);
+            _runtime.Settings.SetProject(SettingKeys.Privacy, PrivacyMode.Stopped);
+            Work(12);
+            Assert.That(_runtime.SendChatboxNow(), Is.False);
+            Assert.That(_runtime.IsTracking, Is.True);
+            _runtime.Settings.SetProject(SettingKeys.Privacy, PrivacyMode.Normal);
+            _runtime.Dispose();
+            Assert.That(_runtime.SendChatboxNow(), Is.False);
+            Assert.That(_chatbox.Messages.Count, Is.EqualTo(1));
+        }
+
+        [TestCase(DisplayLanguage.Japanese)]
+        [TestCase(DisplayLanguage.English)]
+        public void ChatboxPageSwitchesAllSixPresetsWhileOff(DisplayLanguage language)
+        {
+            Launch();
+            _runtime.Settings.SaveConsent(false, false);
+            var text = Localization.Localizer.For(language);
+            var page = new ChatboxPage(_runtime, text, Assert.Fail);
+            // パネルに取り付けて初めて DropdownField から変更イベントが届く。
+            var window = SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null
+                ? null : ScriptableObject.CreateInstance<PresenceWindow>();
+            try
+            {
+                window?.ShowUtility();
+                window?.rootVisualElement.Add(page);
+                page.Refresh();
+                var designs = page.Query<DropdownField>().ToList().Single(f => f.label == text.Get("chatbox.preset"));
+                Assert.That(designs.value, Is.EqualTo("Modern"));
+                Assert.That(designs.choices, Is.EqualTo(Enum.GetNames(typeof(ChatboxPreset))));
+                Assert.That(page.Query<DropdownField>().ToList(), Has.Count.EqualTo(2));
+                var interval = page.Query<DropdownField>().ToList().Single(f => f.label == text.Get("chatbox.interval"));
+                Assert.That(interval.value, Is.EqualTo(text.Format("chatbox.interval.seconds", 5)));
+                Assert.That(interval.tooltip, Is.Not.Empty);
+                Assert.That(interval.choices.Take(30), Is.EqualTo(Enumerable.Range(1, 30).Select(s => text.Format("chatbox.interval.seconds", s))));
+                foreach (var sending in new[] { ChatboxMode.Manual, ChatboxMode.OnChange, ChatboxMode.Periodic })
+                {
+                    var expected = sending == ChatboxMode.Periodic ? text.Format("chatbox.interval.seconds", 19) : text.Get("chatbox.mode." + sending);
+                    if (window != null) interval.value = expected;
+                    else if (sending == ChatboxMode.Periodic) _runtime.Settings.SetChatboxInterval(19);
+                    else _runtime.Settings.SetGlobal(SettingKeys.ChatboxSending, sending);
+                    page.Refresh();
+                    Assert.That(_runtime.Settings.Get(SettingKeys.ChatboxSending), Is.EqualTo(sending));
+                    Assert.That(interval.value, Is.EqualTo(expected));
+                }
+                Assert.That(_runtime.Settings.Get(SettingKeys.ChatboxIntervalSeconds), Is.EqualTo(19));
+                Assert.That(page.Q<Label>(className: "np-paragraph"), Is.Null);
+                Assert.That(page.Query<Toggle>().ToList().Count(t => !string.IsNullOrEmpty(t.label)), Is.EqualTo(1));
+                _runtime.Settings.SetGlobal(SettingKeys.PresenceLanguage, language);
+                var preview = page.Q<Label>(className: "np-chatbox-preview");
+                foreach (var enabled in new[] { false, true })
+                {
+                    _runtime.Settings.SetGlobal(SettingKeys.ShowActivity, enabled);
+                    page.Refresh();
+                    Assert.That(preview.text.Contains(text.Get("activity.Material")), Is.EqualTo(enabled));
+                    Assert.That(preview.text, Does.Contain("01:23:45"));
+                }
+                Assert.That(preview.text, Does.StartWith("────  UNITY").And.Contain("01:23:45"));
+                foreach (var name in designs.choices)
+                {
+                    if (window != null) designs.value = name;
+                    else _runtime.Settings.SetGlobal(SettingKeys.ChatboxDesign, (ChatboxPreset)Enum.Parse(typeof(ChatboxPreset), name));
+                    page.Refresh();
+                    Assert.That(designs.value, Is.EqualTo(name));
+                    Assert.That(_runtime.Settings.Get(SettingKeys.ChatboxDesign).ToString(), Is.EqualTo(name));
+                    Assert.That(preview.text, Is.EqualTo(_runtime.ComposeChatboxPreview()));
+                }
+                Assert.That(_runtime.IsActive, Is.False);
+                Assert.That(page.Q<Button>().enabledSelf, Is.False);
+                Assert.That(_chatbox.Messages, Is.Empty);
+            }
+            finally { window?.Close(); }
         }
 
         [Test]
@@ -380,6 +663,7 @@ namespace Natu.Presence.Tests
             var pages = new PresencePage[]
             {
                 new DashboardPage(_runtime, text), new PresenceSettingsPage(_runtime, text, _ => { }), new ProjectsPage(_runtime, text, _ => { }),
+                new ChatboxPage(_runtime, text, _ => { }),
                 new HistoryPage(_runtime, text), new SettingsPage(_runtime, text, _ => { }), new AboutPage(_runtime, text),
             };
             foreach (var file in new[] { "PRIVACY.md", "LICENSE.md", "THIRD_PARTY_NOTICES.md", Product.GuidePath })

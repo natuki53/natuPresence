@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Natu.Presence.Coordination;
+using Natu.Presence.Storage;
 using NUnit.Framework;
 
 namespace Natu.Presence.Tests
@@ -80,13 +81,62 @@ namespace Natu.Presence.Tests
         }
 
         [Test]
+        public void ChatboxStopsAsSoonAsAnotherEditorTakesTheLease()
+        {
+            using (var b = LeaseBoard.Open(Data))
+            using (var a = new EditorCoordinator(Clock, "a", () => LeaseBoard.Open(Data), Clock.Stamp, _ => { }, new SuspendDetector(Clock)))
+            {
+                Assert.That(a.CanSendChatbox(), Is.False);
+                a.Start();
+                Wait.Until(() => a.Owned, "a owns");
+                using (AtomicFile.Lock(Path.Combine(Data.Root, "runtime.lock")))
+                    Assert.That(a.CanSendChatbox(), Is.True, "初回の読み取りも台帳作成用のロックを待たない");
+                Clock.Advance(1);
+                Assert.That(b.Claim("b", Clock.Stamp, Clock.Stamp).Owned, Is.True);
+                Assert.That(a.Owned, Is.True, "次の調停周期はまだ来ていない");
+                Assert.That(a.CanSendChatbox(), Is.False);
+                b.Leave("b", Clock.Stamp);
+                Assert.That(a.CanSendChatbox(), Is.False, "送信前の確認だけでは権利を取得しない");
+            }
+        }
+
+        [Test]
+        public void ChatboxStopsWhenTheCurrentLeaseCanNoLongerBeRead()
+        {
+            using (var a = new EditorCoordinator(Clock, "a", () => LeaseBoard.Open(Data), Clock.Stamp, _ => { }, new SuspendDetector(Clock)))
+            {
+                a.Start();
+                Wait.Until(() => a.Owned, "a owns");
+                Assert.That(a.CanSendChatbox(), Is.True);
+                using (var db = SqliteConnection.Open(Data.RuntimeFile)) db.Execute("DROP TABLE lease");
+                Assert.That(a.CanSendChatbox(), Is.False);
+                Assert.That(a.Owned, Is.True, "送信用の確認で履歴の権利を変更しない");
+            }
+        }
+
+        [Test]
+        public void ChatboxReaderDoesNotRenewOrWriteTheLease()
+        {
+            using (var board = LeaseBoard.Open(Data))
+            using (var reader = board.OpenReader())
+            {
+                board.Claim("a", 100, 100);
+                Assert.That(reader.IsHolder("a", 100 + LeaseBoard.LeaseTtlMs), Is.True);
+                Assert.That(reader.IsHolder("a", 101 + LeaseBoard.LeaseTtlMs), Is.False);
+                Assert.Throws<SqliteException>(() => reader.Claim("b", 200, 200));
+                Assert.That(board.IsHolder("a", 200), Is.True);
+            }
+        }
+
+        [Test]
         public void WorksAloneWhenBoardIsUnavailable()
         {
             using (var a = new EditorCoordinator(Clock, "a", () => throw new IOException("denied"), Clock.Stamp, _ => { }, new SuspendDetector(Clock)))
             {
                 a.Start();
-                Wait.Until(() => a.Owned, "owns alone");
-                Assert.That(a.TryTakeReport(out var report) && report.Owned);
+                Wait.Until(() => a.TryTakeReport(out var report) && report.Owned, "owns alone");
+                Assert.That(a.Owned, Is.True);
+                Assert.That(a.CanSendChatbox(), Is.False, "台帳が使えない間は Discord と記録だけを継続する");
             }
         }
 

@@ -44,7 +44,14 @@ namespace Natu.Presence.Coordination
 
         private readonly SqliteConnection _db;
 
-        private LeaseBoard(SqliteConnection db) => _db = db;
+        private LeaseBoard(string path, bool readOnly = false)
+        {
+            _db = readOnly ? SqliteConnection.Open(path, busyTimeoutMs: 0, readOnly: true) : OpenDatabase(path);
+            // 別スレッドにはパスだけを渡す。既存の接続やトランザクションは共有しない。
+            if (!readOnly) OpenReader = () => new LeaseBoard(path, readOnly: true);
+        }
+
+        public Func<LeaseBoard> OpenReader { get; }
 
         public static LeaseBoard Open(DataDirectory directory)
         {
@@ -53,12 +60,12 @@ namespace Natu.Presence.Coordination
             {
                 try
                 {
-                    return new LeaseBoard(OpenDatabase(directory.RuntimeFile));
+                    return new LeaseBoard(directory.RuntimeFile);
                 }
                 catch (SqliteException e) when (e.IsCorrupt)
                 {
                     foreach (var suffix in new[] { "", "-wal", "-shm" }) File.Delete(directory.RuntimeFile + suffix);
-                    return new LeaseBoard(OpenDatabase(directory.RuntimeFile));
+                    return new LeaseBoard(directory.RuntimeFile);
                 }
             }
         }
@@ -92,6 +99,16 @@ CREATE TABLE IF NOT EXISTS lease(
             @"INSERT INTO instances(id, pid, process_started_utc, heartbeat) VALUES(?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET heartbeat = excluded.heartbeat", me.Id, me.ProcessId, me.ProcessStartedUtc, me.Heartbeat);
 
+        private static bool Expired(LeaseState lease, long now) =>
+            lease.Holder == null || now - lease.Renewed > LeaseTtlMs || lease.Renewed > now + 1000;
+
+        /// <summary>権利を更新せずに、現在の保持者と有効期限を確認する。</summary>
+        public bool IsHolder(string instanceId, long now)
+        {
+            var lease = ReadLease();
+            return lease.Holder == instanceId && !Expired(lease, now);
+        }
+
         /// <summary>
         /// 最後に操作された時刻（claim）が新しいプロセスに権利を渡す。
         /// 保持者の期限が切れている場合と、再起動前の値が残っている場合は、誰でも引き継げる。
@@ -104,8 +121,7 @@ CREATE TABLE IF NOT EXISTS lease(
                 var previous = ReadLease();
                 result.Previous = previous;
                 var mine = previous.Holder == instanceId;
-                var expired = previous.Holder == null || now - previous.Renewed > LeaseTtlMs || previous.Renewed > now + 1000;
-                if (!mine && !expired && claim <= previous.Claim)
+                if (!mine && !Expired(previous, now) && claim <= previous.Claim)
                 {
                     result.Current = previous;
                     return;
