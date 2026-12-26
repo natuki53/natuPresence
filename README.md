@@ -52,7 +52,7 @@ Windows では VRChat が前面にあるとき、Y・Enter・Esc の押下状態
 
 - Unity 2022.3 (VRChat が指定するバージョン)
 - VRChat SDK - Avatars / Worlds は任意です。導入していないプロジェクトでも使えます。
-- Windows と macOS（Apple Silicon）の Unity 2022.3.22f1 で動作を確認しています。Linux は実機未確認です。
+- Windows と macOS（Apple Silicon）の Unity 2022.3.22f1 で動作を確認しています。Linux は実機未確認です。 OSC チャットボックス機能は Windows のデスクトップ版 VRChat で確認しています。macOS・Linux、VR 機器での OSC 動作、他の参加者から見た表示は未確認です。会話中の自動更新を避けるには「手動のみ」を選んでください。
 
 ## ライセンス
 
